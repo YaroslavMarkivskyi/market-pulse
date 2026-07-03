@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone
 
 import boto3
@@ -12,6 +13,9 @@ RSS_URL = os.environ["DOU_RSS_URL"]
 TABLE_NAME = os.environ["VACANCIES_TABLE"]
 MAX_VACANCIES = int(os.environ.get("MAX_VACANCIES", "10"))
 SOURCE = "dou"
+
+# Paces requests to match the table's provisioned capacity (1 RCU / 1 WCU)
+DYNAMODB_REQUEST_INTERVAL_SECONDS = 1
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(TABLE_NAME)
@@ -87,6 +91,8 @@ def lambda_handler(event, context):
 
         except Exception as exc:
             print(f"Error processing vacancy {vacancy_id}: {exc}")
+
+        time.sleep(DYNAMODB_REQUEST_INTERVAL_SECONDS)
 
     return {
         "statusCode": 200,

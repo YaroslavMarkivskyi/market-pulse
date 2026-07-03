@@ -13,4 +13,5 @@ confirm_changeset = true
 parameter_overrides = [
   "DouRssUrl=https://jobs.dou.ua/vacancies/feeds/?category=Python",
   "MaxVacancies=10",
+  "OpenAiModel=gpt-4o-mini",
 ]
