@@ -1,0 +1,16 @@
+version = 0.1
+
+[default.build.parameters]
+use_container = true
+
+[default.deploy.parameters]
+stack_name = "market-pulse"
+resolve_s3 = true
+s3_prefix = "market-pulse"
+region = "REPLACE_WITH_YOUR_REGION"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+parameter_overrides = [
+  "DouRssUrl=https://jobs.dou.ua/vacancies/feeds/?category=Python",
+  "MaxVacancies=10",
+]

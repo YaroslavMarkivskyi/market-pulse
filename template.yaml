@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: MarketPulse - DOU Job Scraper Serverless Application
+
+Parameters:
+  DouRssUrl:
+    Type: String
+    Description: RSS feed URL to scrape vacancies from
+  MaxVacancies:
+    Type: String
+    Description: Max number of feed entries processed per run
+
+Resources:
+
+  VacanciesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: market_pulse_vacancies
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 1
+        WriteCapacityUnits: 1
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  DouScraperFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/scrapers/dou/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 60
+      MemorySize: 256
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          DOU_RSS_URL: { Ref: DouRssUrl }
+          MAX_VACANCIES: { Ref: MaxVacancies }
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: { Ref: VacanciesTable }
+      Events:
+        ScheduleEvent:
+          Type: Schedule
+          Properties:
+            #cron(Minutes Hours Day-of-month Month Day-of-week Year)
+            Schedule: 'cron(0 9,15 * * ? *)'
