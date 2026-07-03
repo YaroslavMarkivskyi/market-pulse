@@ -216,3 +216,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AWS SAM local config (contains per-environment parameter overrides)
+samconfig.toml
+
+# AWS SAM build artifacts
+.aws-sam/
