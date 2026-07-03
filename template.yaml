@@ -13,6 +13,9 @@ Parameters:
     Type: String
     Default: gpt-4o-mini
     Description: OpenAI model used for structured vacancy analysis
+  TelegramChatId:
+    Type: String
+    Description: Telegram chat ID the weekly digest is sent to
 
 Resources:
 
@@ -108,3 +111,40 @@ Resources:
             FilterCriteria:
               Filters:
                 - Pattern: '{"eventName": ["INSERT"], "dynamodb": {"NewImage": {"status": {"S": ["PENDING"]}}}}'
+
+  WeeklyDigestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/reporters/dou/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 300
+      MemorySize: 256
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          OPENAI_API_KEY_PARAM: /market-pulse/openai-api-key
+          OPENAI_MODEL: { Ref: OpenAiModel }
+          TELEGRAM_BOT_TOKEN_PARAM: /market-pulse/telegram-bot-token
+          TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: { Ref: VacanciesTable }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/openai-api-key'
+                - Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/telegram-bot-token'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource:
+                Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+      Events:
+        ScheduleEvent:
+          Type: Schedule
+          Properties:
+            # Sunday 10:00 Kyiv time (EEST, UTC+3) = 07:00 UTC
+            Schedule: 'cron(0 7 ? * SUN *)'

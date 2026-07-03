@@ -1,0 +1,57 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'template.yaml'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: eu-central-1
+  SAM_S3_BUCKET: aws-sam-cli-managed-default-samclisourcebucket-fjxmpjjanimw
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::183631322856:role/market-pulse-github-actions-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Sync secrets to SSM Parameter Store
+        run: |
+          aws ssm put-parameter --name "/market-pulse/openai-api-key" --type SecureString \
+            --value "${{ secrets.OPENAI_API_KEY }}" --overwrite --region "${{ env.AWS_REGION }}"
+          aws ssm put-parameter --name "/market-pulse/telegram-bot-token" --type SecureString \
+            --value "${{ secrets.TELEGRAM_BOT_TOKEN }}" --overwrite --region "${{ env.AWS_REGION }}"
+
+      - uses: aws-actions/setup-sam@v2
+
+      - name: sam build
+        run: sam build --use-container
+
+      - name: sam deploy
+        run: |
+          sam deploy \
+            --stack-name market-pulse \
+            --region "${{ env.AWS_REGION }}" \
+            --s3-bucket "${{ env.SAM_S3_BUCKET }}" \
+            --s3-prefix market-pulse \
+            --capabilities CAPABILITY_IAM \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              DouRssUrl="${{ vars.DOU_RSS_URL || 'https://jobs.dou.ua/vacancies/feeds/?category=Python' }}" \
+              MaxVacancies="${{ vars.MAX_VACANCIES || '100' }}" \
+              OpenAiModel="${{ vars.OPENAI_MODEL || 'gpt-4o-mini' }}" \
+              TelegramChatId="${{ vars.TELEGRAM_CHAT_ID }}"
