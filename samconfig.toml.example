@@ -14,4 +14,5 @@ parameter_overrides = [
   "DouRssUrl=https://jobs.dou.ua/vacancies/feeds/?category=Python",
   "MaxVacancies=10",
   "OpenAiModel=gpt-4o-mini",
+  "TelegramChatId=REPLACE_WITH_YOUR_TELEGRAM_CHAT_ID",
 ]
