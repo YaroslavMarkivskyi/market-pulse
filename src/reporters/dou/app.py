@@ -5,23 +5,19 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import boto3
-import requests
-from botocore.config import Config
+from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS, DYNAMODB_RETRY_CONFIG, get_secret, notify_telegram
 from openai import OpenAI
 
 # Config is read from the environment (12-factor: config in env, not in code)
 VACANCIES_TABLE = os.environ["VACANCIES_TABLE"]
+USER_PK = os.environ["USER_PK"]
 OPENAI_API_KEY_PARAM = os.environ["OPENAI_API_KEY_PARAM"]
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-TELEGRAM_BOT_TOKEN_PARAM = os.environ["TELEGRAM_BOT_TOKEN_PARAM"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+NOTIFIER_FUNCTION_NAME = os.environ["NOTIFIER_FUNCTION_NAME"]
 
 TOP_N = 5
 WEEK = timedelta(days=7)
-
-# Paces scan pages to match the table's provisioned capacity (1 RCU)
-DYNAMODB_REQUEST_INTERVAL_SECONDS = 1
-DYNAMODB_RETRY_CONFIG = Config(retries={"max_attempts": 20, "mode": "adaptive"})
 
 SYSTEM_INSTRUCTION = (
     "You are a mentor for a Middle/Senior Python engineer who is preparing to switch jobs "
@@ -36,21 +32,17 @@ SYSTEM_INSTRUCTION = (
     "not something generic like Python/Docker) and give one concrete, actionable one-week learning "
     "task for it.\n\n"
     "Be concise and punchy, no fluff. If movers is empty, say there isn't enough data yet to see "
-    "trends and skip that section and the focus-of-week section."
+    "trends and skip that section and the focus-of-week section.\n\n"
+    "If 'gap_analysis' is present in the JSON, add a final section:\n"
+    "🧭 *Gap-аналіз* — 'critical_gaps' are hot market skills the engineer neither knows nor is "
+    "learning yet (call these out directly, this is the priority). 'smart_focus' are hot market "
+    "skills already in their learning list (praise this as good prioritization). If both lists in "
+    "gap_analysis are empty, skip this section entirely."
 )
 
 dynamodb = boto3.resource("dynamodb", config=DYNAMODB_RETRY_CONFIG)
 table = dynamodb.Table(VACANCIES_TABLE)
-ssm_client = boto3.client("ssm")
-
-
-def get_secret(param_name: str) -> str:
-    """Fetch a SecureString parameter value from SSM Parameter Store."""
-    return ssm_client.get_parameter(Name=param_name, WithDecryption=True)["Parameter"]["Value"]
-
-
 openai_client = OpenAI(api_key=get_secret(OPENAI_API_KEY_PARAM))
-telegram_bot_token = get_secret(TELEGRAM_BOT_TOKEN_PARAM)
 
 
 def scan_tag_counts(prefix: str) -> tuple[Counter, Counter]:
@@ -102,12 +94,40 @@ def compute_movers(this_week: Counter, last_week: Counter) -> list[tuple[str, in
     return rising[:TOP_N]
 
 
-def generate_digest(foundation: list[tuple[str, int]], movers: list[tuple[str, int]]) -> str:
+def get_competency_matrix() -> dict:
+    """Fetch the user's competency_matrix (expert/learning/market_hot/market_niche sets)."""
+    response = table.get_item(Key={"PK": USER_PK, "SK": "PROFILE#current"})
+    return response.get("Item", {}).get("competency_matrix", {})
+
+
+def compute_gaps(matrix: dict) -> tuple[set[str], set[str]]:
+    """critical_gaps: hot skills neither known nor being learned. smart_focus: hot skills being learned."""
+    expert = set(matrix.get("expert", []))
+    learning = set(matrix.get("learning", []))
+    market_hot = set(matrix.get("market_hot", []))
+
+    critical_gaps = market_hot - expert - learning
+    smart_focus = market_hot & learning
+    return critical_gaps, smart_focus
+
+
+def generate_digest(
+    foundation: list[tuple[str, int]],
+    movers: list[tuple[str, int]],
+    gap_analysis: tuple[set[str], set[str]] | None,
+) -> str:
     """Ask the LLM to turn the raw stats into a Telegram-ready digest."""
     payload = {
         "foundation": [{"skill": slug, "mentions": count} for slug, count in foundation],
         "movers": [{"skill": slug, "growth": delta} for slug, delta in movers],
     }
+    if gap_analysis is not None:
+        critical_gaps, smart_focus = gap_analysis
+        payload["gap_analysis"] = {
+            "critical_gaps": sorted(critical_gaps),
+            "smart_focus": sorted(smart_focus),
+        }
+
     completion = openai_client.chat.completions.create(
         model=OPENAI_MODEL,
         messages=[
@@ -119,13 +139,8 @@ def generate_digest(foundation: list[tuple[str, int]], movers: list[tuple[str, i
 
 
 def send_telegram_message(text: str) -> None:
-    """Deliver the digest to Telegram via the Bot API."""
-    response = requests.post(
-        f"https://api.telegram.org/bot{telegram_bot_token}/sendMessage",
-        json={"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "Markdown"},
-        timeout=10,
-    )
-    response.raise_for_status()
+    """Fire-and-forget the digest through the shared Telegram notifier."""
+    notify_telegram(NOTIFIER_FUNCTION_NAME, TELEGRAM_CHAT_ID, text, parse_mode="Markdown")
 
 
 def lambda_handler(event, context):
@@ -143,7 +158,11 @@ def lambda_handler(event, context):
     # that's a missing baseline, not a real trend, so report no movers instead.
     movers = compute_movers(this_week, last_week) if last_week else []
 
-    digest = generate_digest(foundation, movers)
+    matrix = get_competency_matrix()
+    # Only run gap-analysis once the user has set a profile (expert/learning present)
+    gap_analysis = compute_gaps(matrix) if matrix.get("expert") or matrix.get("learning") else None
+
+    digest = generate_digest(foundation, movers, gap_analysis)
     send_telegram_message(digest)
     print("Weekly digest sent.")
 

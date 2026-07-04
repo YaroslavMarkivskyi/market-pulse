@@ -5,17 +5,9 @@ from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.types import TypeDeserializer
-from botocore.config import Config
+from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS, DYNAMODB_RETRY_CONFIG, get_secret, slugify
 from openai import OpenAI
 from pydantic import BaseModel, Field
-
-# Multiple stream-triggered invocations can write to the table concurrently, so retry
-# generously (adaptive mode backs off based on observed throttling) instead of giving
-# up after boto3's default handful of attempts.
-DYNAMODB_RETRY_CONFIG = Config(retries={"max_attempts": 20, "mode": "adaptive"})
-
-# Paces requests to match the table's provisioned capacity (1 RCU / 1 WCU)
-DYNAMODB_REQUEST_INTERVAL_SECONDS = 1
 
 # Config is read from the environment (12-factor: config in env, not in code)
 VACANCIES_TABLE = os.environ["VACANCIES_TABLE"]
@@ -43,12 +35,7 @@ SYSTEM_INSTRUCTION = (
 dynamodb = boto3.resource("dynamodb", config=DYNAMODB_RETRY_CONFIG)
 table = dynamodb.Table(VACANCIES_TABLE)
 deserializer = TypeDeserializer()
-
-ssm_client = boto3.client("ssm")
-openai_api_key = ssm_client.get_parameter(Name=OPENAI_API_KEY_PARAM, WithDecryption=True)[
-    "Parameter"
-]["Value"]
-openai_client = OpenAI(api_key=openai_api_key)
+openai_client = OpenAI(api_key=get_secret(OPENAI_API_KEY_PARAM))
 
 
 class VacancyAnalysis(BaseModel):
@@ -62,11 +49,6 @@ class VacancyAnalysis(BaseModel):
     english_level: str = Field(
         description="Required English level, e.g. A2, B1, B2, C1, or 'Not specified'"
     )
-
-
-def slugify(value: str) -> str:
-    """Convert a skill name into a key-safe slug for use in a partition key."""
-    return "-".join(value.strip().lower().split())
 
 
 def deserialize_image(image: dict) -> dict:
