@@ -7,15 +7,13 @@ from datetime import datetime, timezone
 import boto3
 import feedparser
 from bs4 import BeautifulSoup
+from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS
 
 # Config is read from the environment (12-factor: config in env, not in code)
 RSS_URL = os.environ["DOU_RSS_URL"]
 TABLE_NAME = os.environ["VACANCIES_TABLE"]
 MAX_VACANCIES = int(os.environ.get("MAX_VACANCIES", "10"))
 SOURCE = "dou"
-
-# Paces requests to match the table's provisioned capacity (1 RCU / 1 WCU)
-DYNAMODB_REQUEST_INTERVAL_SECONDS = 1
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(TABLE_NAME)

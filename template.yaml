@@ -19,6 +19,34 @@ Parameters:
 
 Resources:
 
+  CommonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: market-pulse-common
+      ContentUri: layers/common/
+      CompatibleRuntimes:
+        - python3.13
+      CompatibleArchitectures:
+        - arm64
+      RetentionPolicy: Delete
+    Metadata:
+      BuildMethod: python3.13
+      BuildArchitecture: arm64
+
+  OpenAiLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: market-pulse-openai
+      ContentUri: layers/openai_deps/
+      CompatibleRuntimes:
+        - python3.13
+      CompatibleArchitectures:
+        - arm64
+      RetentionPolicy: Delete
+    Metadata:
+      BuildMethod: python3.13
+      BuildArchitecture: arm64
+
   VacanciesTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -50,6 +78,8 @@ Resources:
         - arm64
       Timeout: 60
       MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
@@ -75,6 +105,9 @@ Resources:
         - arm64
       Timeout: 300
       MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+        - { Ref: OpenAiLayer }
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
@@ -122,13 +155,17 @@ Resources:
         - arm64
       Timeout: 300
       MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+        - { Ref: OpenAiLayer }
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
+          USER_PK: 'USER#default'
           OPENAI_API_KEY_PARAM: /market-pulse/openai-api-key
           OPENAI_MODEL: { Ref: OpenAiModel }
-          TELEGRAM_BOT_TOKEN_PARAM: /market-pulse/telegram-bot-token
           TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+          NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
       Policies:
         - DynamoDBReadPolicy:
             TableName: { Ref: VacanciesTable }
@@ -136,15 +173,133 @@ Resources:
             - Effect: Allow
               Action: ssm:GetParameter
               Resource:
-                - Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/openai-api-key'
-                - Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/telegram-bot-token'
+                Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/openai-api-key'
             - Effect: Allow
               Action: kms:Decrypt
               Resource:
                 Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: { Fn::GetAtt: [TelegramNotifierFunction, Arn] }
       Events:
         ScheduleEvent:
           Type: Schedule
           Properties:
             # Sunday 10:00 Kyiv time (EEST, UTC+3) = 07:00 UTC
             Schedule: 'cron(0 7 ? * SUN *)'
+
+  MarketDataAggregatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/aggregators/profile/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 300
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          USER_PK: 'USER#default'
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: { Ref: VacanciesTable }
+      Events:
+        ScheduleEvent:
+          Type: Schedule
+          Properties:
+            # Saturday 23:00 UTC = Sunday 02:00 Kyiv time (EEST, UTC+3)
+            Schedule: 'cron(0 23 ? * SAT *)'
+
+  TelegramBotFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/bots/telegram/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      FunctionUrlConfig:
+        AuthType: NONE
+      Environment:
+        Variables:
+          USER_PK: 'USER#default'
+          TELEGRAM_WEBHOOK_SECRET_PARAM: /market-pulse/telegram-webhook-secret
+          TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+          PROFILE_COMMANDS_FUNCTION_NAME: { Ref: ProfileCommandsFunction }
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/telegram-webhook-secret'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource:
+                Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: { Fn::GetAtt: [ProfileCommandsFunction, Arn] }
+
+  ProfileCommandsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/services/profile/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          USER_PK: 'USER#default'
+          NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: { Ref: VacanciesTable }
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: { Fn::GetAtt: [TelegramNotifierFunction, Arn] }
+
+  TelegramNotifierFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/notifiers/telegram/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 15
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          TELEGRAM_BOT_TOKEN_PARAM: /market-pulse/telegram-bot-token
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/telegram-bot-token'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource:
+                Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+
+Outputs:
+  TelegramBotWebhookUrl:
+    Description: Lambda Function URL to register as the Telegram bot webhook
+    Value: { Fn::GetAtt: [TelegramBotFunctionUrl, FunctionUrl] }
