@@ -1,0 +1,213 @@
+"""Tests for the new competency-matrix schema helpers and ProfileCommandsFunction."""
+
+import sys
+import types
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+# ---------------------------------------------------------------------------
+# Stub out AWS SDK so market_pulse_common can be imported without credentials
+# ---------------------------------------------------------------------------
+_boto3_stub = types.ModuleType("boto3")
+_boto3_stub.client = MagicMock(return_value=MagicMock())
+_botocore_stub = types.ModuleType("botocore")
+_botocore_config_stub = types.ModuleType("botocore.config")
+_botocore_config_stub.Config = MagicMock()
+sys.modules.setdefault("boto3", _boto3_stub)
+sys.modules.setdefault("botocore", _botocore_stub)
+sys.modules.setdefault("botocore.config", _botocore_config_stub)
+
+sys.path.insert(0, "layers/common")
+
+from market_pulse_common import (  # noqa: E402
+    LEVEL_EXPERT,
+    LEVEL_LEARNING,
+    SkillLevel,
+    get_expert_skills,
+    get_learning_skills,
+    is_expert_skill,
+    is_learning_skill,
+    make_skill_entry,
+)
+
+
+# ---------------------------------------------------------------------------
+# SkillLevel helpers
+# ---------------------------------------------------------------------------
+
+
+class TestSkillLevel:
+    def test_string_comparison_ordering(self) -> None:
+        assert SkillLevel.L0 < SkillLevel.L4
+        assert SkillLevel.L4 <= SkillLevel.L5
+        assert SkillLevel.L6 > SkillLevel.L3
+
+    def test_level_expert_and_learning_values(self) -> None:
+        assert LEVEL_EXPERT == SkillLevel.L5
+        assert LEVEL_LEARNING == SkillLevel.L1
+
+
+class TestMakeSkillEntry:
+    def test_defaults(self) -> None:
+        entry = make_skill_entry(SkillLevel.L3)
+        assert entry == {"level": "L3", "verified": False, "verified_at": None}
+
+    def test_verified_entry(self) -> None:
+        entry = make_skill_entry(SkillLevel.L5, verified=True, verified_at="2024-01-01T00:00:00+00:00")
+        assert entry["verified"] is True
+        assert entry["verified_at"] == "2024-01-01T00:00:00+00:00"
+
+    def test_level_stored_as_string(self) -> None:
+        entry = make_skill_entry(LEVEL_EXPERT)
+        assert isinstance(entry["level"], str)
+        assert entry["level"] == "L5"
+
+
+class TestIsExpertSkill:
+    @pytest.mark.parametrize("level", ["L4", "L5", "L6"])
+    def test_expert_range_levels(self, level: str) -> None:
+        assert is_expert_skill({"level": level}) is True
+
+    @pytest.mark.parametrize("level", ["L0", "L1", "L2", "L3"])
+    def test_below_expert_threshold(self, level: str) -> None:
+        assert is_expert_skill({"level": level}) is False
+
+    def test_missing_level_defaults_to_l0(self) -> None:
+        assert is_expert_skill({}) is False
+
+
+class TestIsLearningSkill:
+    @pytest.mark.parametrize("level", ["L1", "L2", "L3"])
+    def test_learning_range_levels(self, level: str) -> None:
+        assert is_learning_skill({"level": level}) is True
+
+    @pytest.mark.parametrize("level", ["L0", "L4", "L5", "L6"])
+    def test_outside_learning_range(self, level: str) -> None:
+        assert is_learning_skill({"level": level}) is False
+
+
+class TestGetExpertSkills:
+    def test_returns_slugs_at_or_above_l4(self) -> None:
+        matrix = {
+            "python": {"level": "L5"},
+            "aws": {"level": "L4"},
+            "langgraph": {"level": "L1"},
+            "rust": {"level": "L0"},
+        }
+        assert get_expert_skills(matrix) == {"python", "aws"}
+
+    def test_empty_matrix(self) -> None:
+        assert get_expert_skills({}) == set()
+
+
+class TestGetLearningSkills:
+    def test_returns_slugs_l1_to_l3(self) -> None:
+        matrix = {
+            "python": {"level": "L5"},
+            "langgraph": {"level": "L1"},
+            "docker": {"level": "L3"},
+            "rust": {"level": "L0"},
+        }
+        assert get_learning_skills(matrix) == {"langgraph", "docker"}
+
+    def test_empty_matrix(self) -> None:
+        assert get_learning_skills({}) == set()
+
+
+# ---------------------------------------------------------------------------
+# ProfileCommandsFunction — handle_set_profile / handle_learned
+# ---------------------------------------------------------------------------
+
+
+def _make_table_mock() -> MagicMock:
+    return MagicMock()
+
+
+@pytest.fixture()
+def profile_app(monkeypatch: pytest.MonkeyPatch):
+    """Import src/services/profile/app with AWS calls stubbed out."""
+    sys.path.insert(0, "src/services/profile")
+
+    # Stub environment variables
+    monkeypatch.setenv("VACANCIES_TABLE", "test-table")
+    monkeypatch.setenv("USER_PK", "USER#test")
+    monkeypatch.setenv("NOTIFIER_FUNCTION_NAME", "test-notifier")
+
+    # Stub boto3.resource so the module-level `table` object is a mock
+    mock_table = _make_table_mock()
+    mock_resource = MagicMock()
+    mock_resource.Table.return_value = mock_table
+    _boto3_stub.resource = MagicMock(return_value=mock_resource)
+
+    import importlib
+
+    import app as profile_module  # noqa: PLC0415
+
+    importlib.reload(profile_module)
+    profile_module.table = mock_table
+    return profile_module, mock_table
+
+
+class TestHandleSetProfile:
+    def test_expert_skills_written_with_l5(self, profile_app) -> None:
+        module, table = profile_app
+        module.handle_set_profile("expert: [python, aws]")
+
+        calls = table.update_item.call_args_list
+        # First call initialises the map; second call writes the entries
+        assert len(calls) == 2
+        set_call_kwargs = calls[1].kwargs
+        expr = set_call_kwargs["UpdateExpression"]
+        assert "competency_matrix" in expr
+        # Each entry value must be L5
+        for val in set_call_kwargs["ExpressionAttributeValues"].values():
+            assert val["level"] == "L5"
+
+    def test_learning_skills_written_with_l1(self, profile_app) -> None:
+        module, table = profile_app
+        module.handle_set_profile("learning: [langgraph]")
+
+        calls = table.update_item.call_args_list
+        set_call_kwargs = calls[1].kwargs
+        for val in set_call_kwargs["ExpressionAttributeValues"].values():
+            assert val["level"] == "L1"
+
+    def test_mixed_expert_and_learning(self, profile_app) -> None:
+        module, table = profile_app
+        module.handle_set_profile("expert: [python] | learning: [rust]")
+
+        calls = table.update_item.call_args_list
+        assert len(calls) == 2
+        values = calls[1].kwargs["ExpressionAttributeValues"]
+        levels = {v["level"] for v in values.values()}
+        assert "L5" in levels
+        assert "L1" in levels
+
+    def test_no_valid_section_returns_error_message(self, profile_app) -> None:
+        module, table = profile_app
+        result = module.handle_set_profile("garbage input")
+        assert "Формат" in result
+        table.update_item.assert_not_called()
+
+    def test_success_message_returned(self, profile_app) -> None:
+        module, table = profile_app
+        result = module.handle_set_profile("expert: [python]")
+        assert "✅" in result
+
+
+class TestHandleLearned:
+    def test_skill_written_with_l5(self, profile_app) -> None:
+        module, table = profile_app
+        module.handle_learned("langgraph")
+
+        calls = table.update_item.call_args_list
+        assert len(calls) == 2
+        entry_vals = calls[1].kwargs["ExpressionAttributeValues"]
+        assert any(v["level"] == "L5" for v in entry_vals.values())
+
+    def test_empty_skill_name_returns_error(self, profile_app) -> None:
+        module, table = profile_app
+        result = module.handle_learned("   ")
+        assert "навичку" in result.lower() or "вкажи" in result.lower()
+        table.update_item.assert_not_called()
