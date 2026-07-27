@@ -121,6 +121,7 @@ def _import_bot_app(chat_id: str = "12345", secret: str = "secret") -> MagicMock
         "TELEGRAM_WEBHOOK_SECRET_PARAM": "/param",
         "TELEGRAM_CHAT_ID": chat_id,
         "PROFILE_COMMANDS_FUNCTION_NAME": "profile-fn",
+        "TPV_INTERVIEW_FUNCTION_NAME": "tpv-fn",
     }
     lambda_client = MagicMock()
     with patch.dict(os.environ, env):
