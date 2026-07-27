@@ -105,17 +105,6 @@ def handle_profile() -> str:
     return f"👤 Твій профіль:\n\n🏆 Expert: {expert_str}\n📚 Learning: {learning_str}"
 
 
-def handle_learned(skill_name: str) -> str:
-    """Handle '/learned <skill>' — mark a skill as expert (L5)."""
-    slug = slugify(skill_name)
-    if not slug:
-        return "Вкажи назву навички: /learned langgraph"
-
-    _ensure_matrix_exists()
-    _write_skill_entries({slug: make_skill_entry(LEVEL_EXPERT)})
-    return f"🎉 Вітаю! Навичку '{slug}' перенесено до експертної зони."
-
-
 def lambda_handler(event: dict, context: object) -> dict:
     """Expected event: {"chat_id": int, "command": str, "args": str}"""
     chat_id = event["chat_id"]
@@ -124,8 +113,6 @@ def lambda_handler(event: dict, context: object) -> dict:
 
     if command == "set_profile":
         reply = handle_set_profile(args)
-    elif command == "learned":
-        reply = handle_learned(args)
     elif command == "profile":
         reply = handle_profile()
     else:
