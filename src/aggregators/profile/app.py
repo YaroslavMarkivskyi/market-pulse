@@ -67,24 +67,17 @@ def compute_skill_frequencies(week_ago: datetime) -> tuple[set[str], set[str]]:
 
 
 def save_market_trends(market_hot: set[str], market_niche: set[str]) -> None:
-    """Upsert the market_hot/market_niche sets on the user profile item."""
+    """Upsert the market_hot/market_niche sets as top-level fields on the user profile item."""
     now = datetime.now(timezone.utc).isoformat()
 
-    # Ensure the competency_matrix map exists before setting nested keys on it
-    table.update_item(
-        Key={"PK": USER_PK, "SK": "PROFILE#current"},
-        UpdateExpression="SET competency_matrix = if_not_exists(competency_matrix, :empty_map)",
-        ExpressionAttributeValues={":empty_map": {}},
-    )
-
     update_expression = "SET updated_at = :updated_at"
-    expression_values = {":updated_at": now}
+    expression_values: dict = {":updated_at": now}
 
     if market_hot:
-        update_expression += ", competency_matrix.market_hot = :market_hot"
+        update_expression += ", market_hot = :market_hot"
         expression_values[":market_hot"] = market_hot
     if market_niche:
-        update_expression += ", competency_matrix.market_niche = :market_niche"
+        update_expression += ", market_niche = :market_niche"
         expression_values[":market_niche"] = market_niche
 
     table.update_item(
