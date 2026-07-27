@@ -5,7 +5,14 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import boto3
-from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS, DYNAMODB_RETRY_CONFIG, get_secret, notify_telegram
+from market_pulse_common import (
+    DYNAMODB_REQUEST_INTERVAL_SECONDS,
+    DYNAMODB_RETRY_CONFIG,
+    get_expert_skills,
+    get_learning_skills,
+    get_secret,
+    notify_telegram,
+)
 from openai import OpenAI
 
 # Config is read from the environment (12-factor: config in env, not in code)
@@ -94,17 +101,18 @@ def compute_movers(this_week: Counter, last_week: Counter) -> list[tuple[str, in
     return rising[:TOP_N]
 
 
-def get_competency_matrix() -> dict:
-    """Fetch the user's competency_matrix (expert/learning/market_hot/market_niche sets)."""
+def get_profile_item() -> dict:
+    """Fetch the full user profile item from DynamoDB."""
     response = table.get_item(Key={"PK": USER_PK, "SK": "PROFILE#current"})
-    return response.get("Item", {}).get("competency_matrix", {})
+    return response.get("Item", {})
 
 
-def compute_gaps(matrix: dict) -> tuple[set[str], set[str]]:
+def compute_gaps(profile: dict) -> tuple[set[str], set[str]]:
     """critical_gaps: hot skills neither known nor being learned. smart_focus: hot skills being learned."""
-    expert = set(matrix.get("expert", []))
-    learning = set(matrix.get("learning", []))
-    market_hot = set(matrix.get("market_hot", []))
+    matrix = profile.get("competency_matrix", {})
+    expert = get_expert_skills(matrix)
+    learning = get_learning_skills(matrix)
+    market_hot = set(profile.get("market_hot", []))
 
     critical_gaps = market_hot - expert - learning
     smart_focus = market_hot & learning
@@ -158,9 +166,10 @@ def lambda_handler(event, context):
     # that's a missing baseline, not a real trend, so report no movers instead.
     movers = compute_movers(this_week, last_week) if last_week else []
 
-    matrix = get_competency_matrix()
-    # Only run gap-analysis once the user has set a profile (expert/learning present)
-    gap_analysis = compute_gaps(matrix) if matrix.get("expert") or matrix.get("learning") else None
+    profile = get_profile_item()
+    matrix = profile.get("competency_matrix", {})
+    # Only run gap-analysis once the user has set at least one skill
+    gap_analysis = compute_gaps(profile) if matrix else None
 
     digest = generate_digest(foundation, movers, gap_analysis)
     send_telegram_message(digest)

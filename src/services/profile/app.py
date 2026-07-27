@@ -2,7 +2,13 @@ import json
 import os
 
 import boto3
-from market_pulse_common import notify_telegram, slugify
+from market_pulse_common import (
+    LEVEL_EXPERT,
+    LEVEL_LEARNING,
+    make_skill_entry,
+    notify_telegram,
+    slugify,
+)
 
 VACANCIES_TABLE = os.environ["VACANCIES_TABLE"]
 USER_PK = os.environ["USER_PK"]
@@ -10,6 +16,8 @@ NOTIFIER_FUNCTION_NAME = os.environ["NOTIFIER_FUNCTION_NAME"]
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(VACANCIES_TABLE)
+
+_PROFILE_KEY = {"PK": USER_PK, "SK": "PROFILE#current"}
 
 
 def parse_skill_list(raw: str) -> set[str]:
@@ -20,60 +28,74 @@ def parse_skill_list(raw: str) -> set[str]:
     return {slugify(skill) for skill in raw.split(",") if skill.strip()}
 
 
+def _ensure_matrix_exists() -> None:
+    """Initialise competency_matrix to an empty map if the attribute is missing."""
+    table.update_item(
+        Key=_PROFILE_KEY,
+        UpdateExpression="SET competency_matrix = if_not_exists(competency_matrix, :empty_map)",
+        ExpressionAttributeValues={":empty_map": {}},
+    )
+
+
+def _write_skill_entries(skill_levels: dict[str, dict]) -> None:
+    """Write one skill entry per slug in a single DynamoDB UpdateItem call."""
+    if not skill_levels:
+        return
+
+    update_parts: list[str] = []
+    expr_names: dict[str, str] = {}
+    expr_values: dict[str, dict] = {}
+
+    for i, (slug, entry) in enumerate(skill_levels.items()):
+        name_key = f"#s{i}"
+        val_key = f":e{i}"
+        update_parts.append(f"competency_matrix.{name_key} = {val_key}")
+        expr_names[name_key] = slug
+        expr_values[val_key] = entry
+
+    table.update_item(
+        Key=_PROFILE_KEY,
+        UpdateExpression="SET " + ", ".join(update_parts),
+        ExpressionAttributeNames=expr_names,
+        ExpressionAttributeValues=expr_values,
+    )
+
+
 def handle_set_profile(args: str) -> str:
     """Handle '/set_profile expert: [a, b] | learning: [c, d]'."""
-    sections = {}
+    sections: dict[str, set[str]] = {}
     for part in args.split("|"):
         if ":" not in part:
             continue
         key, _, value = part.partition(":")
         sections[key.strip().lower()] = parse_skill_list(value)
 
-    update_expression_parts = []
-    expression_values = {}
-    if "expert" in sections:
-        update_expression_parts.append("competency_matrix.expert = :expert")
-        expression_values[":expert"] = sections["expert"]
-    if "learning" in sections:
-        update_expression_parts.append("competency_matrix.learning = :learning")
-        expression_values[":learning"] = sections["learning"]
+    skill_levels: dict[str, dict] = {}
+    for slug in sections.get("expert", set()):
+        skill_levels[slug] = make_skill_entry(LEVEL_EXPERT)
+    for slug in sections.get("learning", set()):
+        skill_levels[slug] = make_skill_entry(LEVEL_LEARNING)
 
-    if not update_expression_parts:
+    if not skill_levels:
         return "Не вдалося розпізнати команду. Формат: /set_profile expert: [python, aws] | learning: [langgraph]"
 
-    table.update_item(
-        Key={"PK": USER_PK, "SK": "PROFILE#current"},
-        UpdateExpression="SET competency_matrix = if_not_exists(competency_matrix, :empty_map)",
-        ExpressionAttributeValues={":empty_map": {}},
-    )
-    table.update_item(
-        Key={"PK": USER_PK, "SK": "PROFILE#current"},
-        UpdateExpression="SET " + ", ".join(update_expression_parts),
-        ExpressionAttributeValues=expression_values,
-    )
+    _ensure_matrix_exists()
+    _write_skill_entries(skill_levels)
     return "✅ Профіль успішно оновлено."
 
 
 def handle_learned(skill_name: str) -> str:
-    """Handle '/learned <skill>' — move a skill from learning to expert."""
+    """Handle '/learned <skill>' — mark a skill as expert (L5)."""
     slug = slugify(skill_name)
     if not slug:
         return "Вкажи назву навички: /learned langgraph"
 
-    table.update_item(
-        Key={"PK": USER_PK, "SK": "PROFILE#current"},
-        UpdateExpression="SET competency_matrix = if_not_exists(competency_matrix, :empty_map)",
-        ExpressionAttributeValues={":empty_map": {}},
-    )
-    table.update_item(
-        Key={"PK": USER_PK, "SK": "PROFILE#current"},
-        UpdateExpression="ADD competency_matrix.expert :skill DELETE competency_matrix.learning :skill",
-        ExpressionAttributeValues={":skill": {slug}},
-    )
+    _ensure_matrix_exists()
+    _write_skill_entries({slug: make_skill_entry(LEVEL_EXPERT)})
     return f"🎉 Вітаю! Навичку '{slug}' перенесено до експертної зони."
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict, context: object) -> dict:
     """Expected event: {"chat_id": int, "command": str, "args": str}"""
     chat_id = event["chat_id"]
     command = event["command"]
