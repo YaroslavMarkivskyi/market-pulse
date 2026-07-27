@@ -13,6 +13,10 @@ Parameters:
     Type: String
     Default: gpt-4o-mini
     Description: OpenAI model used for structured vacancy analysis
+  TpvOpenAiModel:
+    Type: String
+    Default: gpt-4o
+    Description: OpenAI model used for TPV skill-level interviews (accuracy over cost)
   TelegramChatId:
     Type: String
     Description: Telegram chat ID the weekly digest is sent to
@@ -67,6 +71,9 @@ Resources:
           KeyType: RANGE
       StreamSpecification:
         StreamViewType: NEW_IMAGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   DouScraperFunction:
     Type: AWS::Serverless::Function
@@ -234,6 +241,7 @@ Resources:
           TELEGRAM_WEBHOOK_SECRET_PARAM: /market-pulse/telegram-webhook-secret
           TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
           PROFILE_COMMANDS_FUNCTION_NAME: { Ref: ProfileCommandsFunction }
+          TPV_INTERVIEW_FUNCTION_NAME: { Ref: TpvInterviewFunction }
       Policies:
         - Statement:
             - Effect: Allow
@@ -246,7 +254,45 @@ Resources:
                 Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
             - Effect: Allow
               Action: lambda:InvokeFunction
-              Resource: { Fn::GetAtt: [ProfileCommandsFunction, Arn] }
+              Resource:
+                - { Fn::GetAtt: [ProfileCommandsFunction, Arn] }
+                - { Fn::GetAtt: [TpvInterviewFunction, Arn] }
+
+  TpvInterviewFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/services/tpv/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 120
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+        - { Ref: OpenAiLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          USER_PK: 'USER#yaroslav'
+          NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
+          OPENAI_API_KEY_PARAM: /market-pulse/openai-api-key
+          OPENAI_MODEL: { Ref: TpvOpenAiModel }
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: { Ref: VacanciesTable }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                Fn::Sub: 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/market-pulse/openai-api-key'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource:
+                Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: { Fn::GetAtt: [TelegramNotifierFunction, Arn] }
 
   ProfileCommandsFunction:
     Type: AWS::Serverless::Function

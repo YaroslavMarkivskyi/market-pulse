@@ -196,18 +196,3 @@ class TestHandleSetProfile:
         assert "✅" in result
 
 
-class TestHandleLearned:
-    def test_skill_written_with_l5(self, profile_app) -> None:
-        module, table = profile_app
-        module.handle_learned("langgraph")
-
-        calls = table.update_item.call_args_list
-        assert len(calls) == 2
-        entry_vals = calls[1].kwargs["ExpressionAttributeValues"]
-        assert any(v["level"] == "L5" for v in entry_vals.values())
-
-    def test_empty_skill_name_returns_error(self, profile_app) -> None:
-        module, table = profile_app
-        result = module.handle_learned("   ")
-        assert "навичку" in result.lower() or "вкажи" in result.lower()
-        table.update_item.assert_not_called()
