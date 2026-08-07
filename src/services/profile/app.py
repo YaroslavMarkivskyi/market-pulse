@@ -95,6 +95,27 @@ def handle_learned(skill_name: str) -> str:
     return f"🎉 Вітаю! Навичку '{slug}' перенесено до експертної зони."
 
 
+def handle_profile() -> str:
+    """Handle '/profile' — display current competency profile."""
+    response = table.get_item(Key={"PK": USER_PK, "SK": "PROFILE#current"})
+    item = response.get("Item")
+
+    if not item:
+        return (
+            "Профіль ще не налаштовано.\n"
+            "Щоб задати навички: /set_profile expert: [python, aws] | learning: [langgraph]"
+        )
+
+    matrix = item.get("competency_matrix") or {}
+    expert = sorted(matrix.get("expert") or set())
+    learning = sorted(matrix.get("learning") or set())
+
+    expert_str = ", ".join(expert) if expert else "—"
+    learning_str = ", ".join(learning) if learning else "—"
+
+    return f"👤 Твій профіль:\n\n🏆 Expert: {expert_str}\n📚 Learning: {learning_str}"
+
+
 def lambda_handler(event: dict, context: object) -> dict:
     """Expected event: {"chat_id": int, "command": str, "args": str}"""
     chat_id = event["chat_id"]
@@ -105,6 +126,8 @@ def lambda_handler(event: dict, context: object) -> dict:
         reply = handle_set_profile(args)
     elif command == "learned":
         reply = handle_learned(args)
+    elif command == "profile":
+        reply = handle_profile()
     else:
         reply = f"Невідома команда для профілю: /{command}"
 

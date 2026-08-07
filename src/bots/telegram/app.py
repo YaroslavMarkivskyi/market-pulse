@@ -9,13 +9,15 @@ USER_PK = os.environ["USER_PK"]
 TELEGRAM_WEBHOOK_SECRET_PARAM = os.environ["TELEGRAM_WEBHOOK_SECRET_PARAM"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 PROFILE_COMMANDS_FUNCTION_NAME = os.environ["PROFILE_COMMANDS_FUNCTION_NAME"]
+TPV_INTERVIEW_FUNCTION_NAME = os.environ["TPV_INTERVIEW_FUNCTION_NAME"]
 
 # Maps a Telegram command name to the domain (service) lambda that handles it.
 # Add a new entry here (and a new Lambda) whenever a new feature domain is introduced,
-# e.g. an "interview practice" bot, without touching the routing/validation logic below.
+# without touching the routing/validation logic below.
 COMMAND_ROUTES = {
     "set_profile": PROFILE_COMMANDS_FUNCTION_NAME,
-    "learned": PROFILE_COMMANDS_FUNCTION_NAME,
+    "profile": PROFILE_COMMANDS_FUNCTION_NAME,
+    "learned": TPV_INTERVIEW_FUNCTION_NAME,
 }
 
 lambda_client = boto3.client("lambda")
@@ -61,7 +63,14 @@ def lambda_handler(event, context):
         return {"statusCode": 200, "body": json.dumps("Ignored")}
 
     if not text.startswith("/"):
-        return {"statusCode": 200, "body": json.dumps("No command")}
+        # Forward plain text to the TPV interview handler — it will ignore the message
+        # if there is no active session for this user.
+        lambda_client.invoke(
+            FunctionName=TPV_INTERVIEW_FUNCTION_NAME,
+            InvocationType="Event",
+            Payload=json.dumps({"chat_id": chat_id, "text": text}),
+        )
+        return {"statusCode": 200, "body": json.dumps("OK")}
 
     parsed = parse_command(text)
     if parsed is None:
