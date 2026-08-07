@@ -32,9 +32,14 @@ DEFAULT_HEADERS = {
 }
 
 PYTHON_RE = re.compile(r"\bpython\b", re.IGNORECASE)
+INCAPSULA_RE = re.compile(r"incapsula|additional security check is required|please stand by", re.IGNORECASE)
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(TABLE_NAME)
+
+
+class SoftServeAccessBlockedError(RuntimeError):
+    pass
 
 
 def create_session() -> requests.Session:
@@ -72,7 +77,16 @@ def fetch_html(session: requests.Session, url: str, referer: str | None = None) 
     )
     response.raise_for_status()
     response.encoding = response.encoding or response.apparent_encoding or "utf-8"
-    return response.text
+    html = response.text
+    if is_blocked_response(html):
+        raise SoftServeAccessBlockedError(
+            f"SoftServe returned an anti-bot challenge page for {url}"
+        )
+    return html
+
+
+def is_blocked_response(html: str) -> bool:
+    return bool(INCAPSULA_RE.search(html))
 
 
 def extract_vacancy_key(url: str) -> str:
@@ -216,6 +230,9 @@ def lambda_handler(event, context):
 
         try:
             html = fetch_html(session, listing_url)
+        except SoftServeAccessBlockedError as exc:
+            print(f"SoftServe access blocked: {exc}")
+            break
         except requests.RequestException as exc:
             print(f"Error fetching listing page {page_number}: {exc}")
             break
