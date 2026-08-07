@@ -52,6 +52,7 @@ def save_vacancy(vacancy_id: str, title: str, company: str, url: str, raw_text: 
         Item={
             "PK": f"source#{SOURCE}",
             "SK": f"vacancy#{vacancy_id}",
+            "source": SOURCE,
             "title": title,
             "company": company,
             "url": url,
