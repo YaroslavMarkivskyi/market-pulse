@@ -102,6 +102,33 @@ Resources:
             #cron(Minutes Hours Day-of-month Month Day-of-week Year)
             Schedule: 'cron(0 9,15 * * ? *)'
 
+  SoftServeScraperFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/scrapers/softserve/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 120
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          SOFTSERVE_VACANCIES_URL: https://career.softserveinc.com/en-us/vacancies
+          MAX_PAGES: '21'
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: { Ref: VacanciesTable }
+      Events:
+        ScheduleEvent:
+          Type: Schedule
+          Properties:
+            #cron(Minutes Hours Day-of-month Month Day-of-week Year)
+            Schedule: 'cron(0 9,15 * * ? *)'
+
   DouAnalyzerFunction:
     Type: AWS::Serverless::Function
     Properties:

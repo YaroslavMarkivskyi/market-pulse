@@ -84,6 +84,17 @@ def handle_set_profile(args: str) -> str:
     return "✅ Профіль успішно оновлено."
 
 
+def handle_learned(skill_name: str) -> str:
+    """Handle '/learned <skill>' — mark a skill as expert (L5)."""
+    slug = slugify(skill_name)
+    if not slug:
+        return "Вкажи назву навички: /learned langgraph"
+
+    _ensure_matrix_exists()
+    _write_skill_entries({slug: make_skill_entry(LEVEL_EXPERT)})
+    return f"🎉 Вітаю! Навичку '{slug}' перенесено до експертної зони."
+
+
 def handle_profile() -> str:
     """Handle '/profile' — display current competency profile."""
     response = table.get_item(Key={"PK": USER_PK, "SK": "PROFILE#current"})
@@ -113,6 +124,8 @@ def lambda_handler(event: dict, context: object) -> dict:
 
     if command == "set_profile":
         reply = handle_set_profile(args)
+    elif command == "learned":
+        reply = handle_learned(args)
     elif command == "profile":
         reply = handle_profile()
     else:

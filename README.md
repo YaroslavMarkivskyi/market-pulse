@@ -1,9 +1,9 @@
 # MarketPulse
 
-A serverless pipeline that scrapes Python job vacancies from DOU, analyzes them with an LLM,
-tracks market trends, and compares them against your own skill profile — with a weekly digest and
-a Telegram bot for managing that profile. Fully on AWS Lambda + DynamoDB, designed to stay within
-the AWS Always Free Tier indefinitely.
+A serverless pipeline that scrapes Python job vacancies from DOU and SoftServe, analyzes them with
+an LLM, tracks market trends, and compares them against your own skill profile — with a weekly
+digest and a Telegram bot for managing that profile. Fully on AWS Lambda + DynamoDB, designed to
+stay within the AWS Always Free Tier indefinitely.
 
 ## Architecture
 
@@ -12,6 +12,7 @@ flowchart TB
     subgraph Collection["Vacancy collection & analysis"]
         DOU["DOU RSS Feed"]
         Scraper["DouScraperFunction\n(cron 9:00, 15:00)"]
+      SoftServe["SoftServe SSR listings\n(cron 9:00, 15:00)"]
         Stream["DynamoDB Streams"]
         Analyzer["DouAnalyzerFunction\n(OpenAI: skills, architecture,\nseniority, english_level)"]
     end
@@ -34,6 +35,7 @@ flowchart TB
     User(("You, in Telegram"))
 
     DOU --> Scraper --> Table
+    SoftServe --> SoftServeScraper --> Table
     Table -- INSERT/PENDING --> Stream --> Analyzer --> Table
     Table --> Aggregator --> Table
     Table --> Digest --> NotifierFn --> User
@@ -49,7 +51,8 @@ across functions.
 
 | Lambda | Role |
 |---|---|
-| `DouScraperFunction` | Pulls the DOU RSS feed on a schedule, writes new vacancies (`status: PENDING`) |
+| `DouScraperFunction` | Pulls the DOU RSS feed on a schedule, writes new vacancies (`status: PENDING`, `source: dou`) |
+| `SoftServeScraperFunction` | Pulls SoftServe SSR vacancy pages on a schedule, filters Python roles, writes new vacancies (`status: PENDING`, `source: softserve`) |
 | `DouAnalyzerFunction` | Triggered by the DynamoDB Stream, analyzes a vacancy via OpenAI, writes `skill#`/`architecture#` entities |
 | `MarketDataAggregatorFunction` | Weekly: computes skill mention frequency → `market_hot`/`market_niche` on the profile |
 | `WeeklyDigestFunction` | Weekly: builds the digest (trends + gap analysis against the profile) |
@@ -59,14 +62,15 @@ across functions.
 
 ### Lambda Layers
 
-- **`market-pulse-common`** — shared helpers (`get_secret`, `slugify`, retry config, `notify_telegram`), attached to all 7 functions.
+- **`market-pulse-common`** — shared helpers (`get_secret`, `slugify`, retry config, `notify_telegram`), attached to all 8 functions.
 - **`market-pulse-openai`** — the `openai` package (and its transitive `pydantic` dependency), attached only to `DouAnalyzerFunction` and `WeeklyDigestFunction`, so the other functions that don't need OpenAI aren't bloated with it.
 
 ### Single-table design (DynamoDB)
 
 | PK | SK | What it is |
 |---|---|---|
-| `source#dou` | `vacancy#<id>` | A vacancy: `title`, `raw_text`, `status`, `skills`, `architecture_patterns`, `seniority`, `english_level` |
+| `source#dou` | `vacancy#<id>` | A vacancy: `source`, `title`, `raw_text`, `status`, `skills`, `architecture_patterns`, `seniority`, `english_level` |
+| `source#softserve` | `vacancy#<slug>` | Same shape as DOU vacancies, but scraped from SoftServe and deduped by vacancy slug |
 | `skill#<slug>` | `vacancy#<id>` | Lookup entity for fast "which vacancies require X" queries |
 | `architecture#<slug>` | `vacancy#<id>` | Same, for architecture patterns |
 | `USER#yaroslav` | `PROFILE#current` | `competency_matrix`: `expert`/`learning`/`market_hot`/`market_niche` (DynamoDB String Sets) |
