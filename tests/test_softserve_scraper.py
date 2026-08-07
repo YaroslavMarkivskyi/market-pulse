@@ -93,3 +93,18 @@ def test_should_keep_vacancy_matches_title_or_body(softserve_app) -> None:
     assert softserve_app.should_keep_vacancy("Senior Python Engineer", "anything") is True
     assert softserve_app.should_keep_vacancy("Senior Engineer", "Requires Python and SQL") is True
     assert softserve_app.should_keep_vacancy("Senior Engineer", "No match") is False
+
+
+def test_is_blocked_response_detects_incapsula_challenge(softserve_app) -> None:
+    html = """
+    <html>
+      <head><meta name="robots" content="noindex,nofollow"></head>
+      <body>
+        <h1>PLEASE STAND BY</h1>
+        <h2>Additional security check is required</h2>
+      </body>
+    </html>
+    """
+
+    assert softserve_app.is_blocked_response(html) is True
+    assert softserve_app.is_blocked_response("<html><body><h1>Jobs</h1></body></html>") is False
