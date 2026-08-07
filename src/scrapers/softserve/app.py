@@ -5,11 +5,11 @@ import time
 from datetime import datetime, timezone
 from html import unescape
 from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
 
 import boto3
 from bs4 import BeautifulSoup, Tag
 from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS
+import requests
 
 TABLE_NAME = os.environ["VACANCIES_TABLE"]
 BASE_URL = os.environ.get(
@@ -17,11 +17,31 @@ BASE_URL = os.environ.get(
 )
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "21"))
 SOURCE = "softserve"
+REQUEST_TIMEOUT_SECONDS = int(os.environ.get("SOFTSERVE_REQUEST_TIMEOUT_SECONDS", "30"))
+
+DEFAULT_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Cache-Control": "no-cache",
+    "Pragma": "no-cache",
+    "Upgrade-Insecure-Requests": "1",
+}
 
 PYTHON_RE = re.compile(r"\bpython\b", re.IGNORECASE)
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(TABLE_NAME)
+
+
+def create_session() -> requests.Session:
+    session = requests.Session()
+    session.headers.update(DEFAULT_HEADERS)
+    session.max_redirects = 10
+    return session
 
 
 def normalize_text(value: str) -> str:
@@ -34,11 +54,25 @@ def vacancy_url(page_number: int) -> str:
     return f"{BASE_URL.rstrip('/')}/page-{page_number}"
 
 
-def fetch_html(url: str) -> str:
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0 MarketPulse/1.0"})
-    with urlopen(request, timeout=30) as response:
-        encoding = response.headers.get_content_charset() or "utf-8"
-        return response.read().decode(encoding, errors="replace")
+def warm_up_session(session: requests.Session) -> None:
+    try:
+        session.get(BASE_URL, timeout=REQUEST_TIMEOUT_SECONDS, allow_redirects=True)
+    except requests.RequestException:
+        # Best-effort cookie priming; failures are handled by the real fetch below.
+        pass
+
+
+def fetch_html(session: requests.Session, url: str, referer: str | None = None) -> str:
+    headers = {"Referer": referer or BASE_URL}
+    response = session.get(
+        url,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        allow_redirects=True,
+        headers=headers,
+    )
+    response.raise_for_status()
+    response.encoding = response.encoding or response.apparent_encoding or "utf-8"
+    return response.text
 
 
 def extract_vacancy_key(url: str) -> str:
@@ -174,15 +208,17 @@ def lambda_handler(event, context):
 
     saved_count = 0
     seen_keys: set[str] = set()
+    session = create_session()
+    warm_up_session(session)
 
     for page_number in range(1, MAX_PAGES + 1):
         listing_url = vacancy_url(page_number)
 
         try:
-            html = fetch_html(listing_url)
-        except Exception as exc:
+            html = fetch_html(session, listing_url)
+        except requests.RequestException as exc:
             print(f"Error fetching listing page {page_number}: {exc}")
-            continue
+            break
 
         cards = parse_listing_cards(html)
         if not cards:
@@ -202,7 +238,7 @@ def lambda_handler(event, context):
                     print(f"Vacancy {card['key']} already exists, skipping.")
                     continue
 
-                detail_html = fetch_html(card["url"])
+                detail_html = fetch_html(session, card["url"], referer=listing_url)
                 raw_text = build_raw_text(detail_html)
                 if not should_keep_vacancy(card["title"], raw_text):
                     continue
