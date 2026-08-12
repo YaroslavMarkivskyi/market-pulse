@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import boto3
-from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS, DYNAMODB_RETRY_CONFIG
+from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS, DYNAMODB_RETRY_CONFIG, compute_market_gaps
 
 VACANCIES_TABLE = os.environ["VACANCIES_TABLE"]
 USER_PK = os.environ["USER_PK"]
@@ -66,8 +66,14 @@ def compute_skill_frequencies(week_ago: datetime) -> tuple[set[str], set[str]]:
     return market_hot, market_niche
 
 
-def save_market_trends(market_hot: set[str], market_niche: set[str]) -> None:
-    """Upsert the market_hot/market_niche sets as top-level fields on the user profile item."""
+def get_profile_item() -> dict:
+    """Fetch the full user profile item from DynamoDB."""
+    response = table.get_item(Key={"PK": USER_PK, "SK": "PROFILE#current"})
+    return response.get("Item", {})
+
+
+def save_market_trends(market_hot: set[str], market_niche: set[str], market_hot_gaps: set[str]) -> None:
+    """Upsert market_hot/market_niche/market_hot_gaps as top-level fields on the user profile item."""
     now = datetime.now(timezone.utc).isoformat()
 
     update_expression = "SET updated_at = :updated_at"
@@ -79,6 +85,9 @@ def save_market_trends(market_hot: set[str], market_niche: set[str]) -> None:
     if market_niche:
         update_expression += ", market_niche = :market_niche"
         expression_values[":market_niche"] = market_niche
+    if market_hot_gaps:
+        update_expression += ", market_hot_gaps = :market_hot_gaps"
+        expression_values[":market_hot_gaps"] = market_hot_gaps
 
     table.update_item(
         Key={"PK": USER_PK, "SK": "PROFILE#current"},
@@ -92,7 +101,12 @@ def lambda_handler(event, context):
     week_ago = datetime.now(timezone.utc) - WEEK
 
     market_hot, market_niche = compute_skill_frequencies(week_ago)
-    save_market_trends(market_hot, market_niche)
 
-    print(f"market_hot={sorted(market_hot)} market_niche={sorted(market_niche)}")
+    profile = get_profile_item()
+    matrix = profile.get("competency_matrix", {})
+    market_hot_gaps = compute_market_gaps(matrix, market_hot)
+
+    save_market_trends(market_hot, market_niche, market_hot_gaps)
+
+    print(f"market_hot={sorted(market_hot)} market_niche={sorted(market_niche)} market_hot_gaps={sorted(market_hot_gaps)}")
     return {"statusCode": 200, "body": json.dumps("Market trends updated")}

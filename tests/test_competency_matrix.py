@@ -23,7 +23,9 @@ sys.path.insert(0, "layers/common")
 from market_pulse_common import (  # noqa: E402
     LEVEL_EXPERT,
     LEVEL_LEARNING,
+    REQUIRED_LEVEL_MARKET,
     SkillLevel,
+    compute_market_gaps,
     get_expert_skills,
     get_learning_skills,
     is_expert_skill,
@@ -113,6 +115,46 @@ class TestGetLearningSkills:
 
     def test_empty_matrix(self) -> None:
         assert get_learning_skills({}) == set()
+
+
+class TestComputeMarketGaps:
+    def test_skill_absent_from_matrix_is_a_gap(self) -> None:
+        assert compute_market_gaps({}, {"kubernetes"}) == {"kubernetes"}
+
+    @pytest.mark.parametrize("level", ["L0", "L1", "L2"])
+    def test_skill_below_l3_is_a_gap(self, level: str) -> None:
+        matrix = {"docker": {"level": level}}
+        assert compute_market_gaps(matrix, {"docker"}) == {"docker"}
+
+    def test_skill_at_l3_is_not_a_gap(self) -> None:
+        matrix = {"docker": {"level": "L3"}}
+        assert compute_market_gaps(matrix, {"docker"}) == set()
+
+    @pytest.mark.parametrize("level", ["L4", "L5", "L6"])
+    def test_skill_above_l3_is_not_a_gap(self, level: str) -> None:
+        matrix = {"python": {"level": level}}
+        assert compute_market_gaps(matrix, {"python"}) == set()
+
+    def test_empty_matrix_all_market_hot_are_gaps(self) -> None:
+        market_hot = {"python", "docker", "kubernetes"}
+        assert compute_market_gaps({}, market_hot) == market_hot
+
+    def test_mixed_matrix_returns_only_below_threshold(self) -> None:
+        matrix = {
+            "python": {"level": "L5"},
+            "docker": {"level": "L3"},
+            "kubernetes": {"level": "L2"},
+        }
+        market_hot = {"python", "docker", "kubernetes", "rust"}
+        assert compute_market_gaps(matrix, market_hot) == {"kubernetes", "rust"}
+
+    def test_custom_required_level_override(self) -> None:
+        matrix = {"python": {"level": "L3"}}
+        assert compute_market_gaps(matrix, {"python"}, required_level=SkillLevel.L4) == {"python"}
+        assert compute_market_gaps(matrix, {"python"}, required_level=SkillLevel.L3) == set()
+
+    def test_default_required_level_is_l3(self) -> None:
+        assert REQUIRED_LEVEL_MARKET == SkillLevel.L3
 
 
 # ---------------------------------------------------------------------------
