@@ -52,6 +52,10 @@ class SkillLevel(str, Enum):
 # Minimum level considered "expert" for gap-analysis purposes
 _EXPERT_THRESHOLD = SkillLevel.L4
 
+# Minimum level required to be considered "not a market gap" for a hot skill.
+# Both MarketDataAggregatorFunction and WeeklyDigestFunction must read from this constant.
+REQUIRED_LEVEL_MARKET = SkillLevel.L3
+
 # Level assigned by /set_profile expert: and /learned
 LEVEL_EXPERT = SkillLevel.L5
 # Level assigned by /set_profile learning:
@@ -86,6 +90,21 @@ def get_expert_skills(competency_matrix: dict) -> set[str]:
 def get_learning_skills(competency_matrix: dict) -> set[str]:
     """Return slugs of all skills with L1 <= level < L4 from the competency matrix."""
     return {slug for slug, entry in competency_matrix.items() if is_learning_skill(entry)}
+
+
+def compute_market_gaps(
+    competency_matrix: dict,
+    market_hot: set[str],
+    required_level: SkillLevel = REQUIRED_LEVEL_MARKET,
+) -> set[str]:
+    """Return market_hot skills where the user's level is below required_level (or skill is absent)."""
+    gaps = set()
+    for slug in market_hot:
+        entry = competency_matrix.get(slug, {})
+        level = entry.get("level", SkillLevel.L0.value)
+        if level < required_level.value:
+            gaps.add(slug)
+    return gaps
 
 
 _ssm_client = boto3.client("ssm")
