@@ -23,6 +23,7 @@ SkillLevel scale:
 """
 
 import json
+from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
@@ -118,7 +119,13 @@ def get_secret(param_name: str) -> str:
 
 def slugify(value: str) -> str:
     """Convert a name into a key-safe slug for use in a partition key (lowercase, hyphenated)."""
-    return "-".join(value.strip().lower().split())
+    return "-".join(value.strip().lower().split()).strip("-")
+
+
+def _json_default(obj: object) -> int | float | str:
+    if isinstance(obj, Decimal):
+        return int(obj) if obj % 1 == 0 else float(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
 def notify_telegram(notifier_function_name: str, chat_id, text: str, parse_mode: str | None = None) -> None:
@@ -130,5 +137,5 @@ def notify_telegram(notifier_function_name: str, chat_id, text: str, parse_mode:
     _lambda_client.invoke(
         FunctionName=notifier_function_name,
         InvocationType="Event",
-        Payload=json.dumps(payload),
+        Payload=json.dumps(payload, default=_json_default),
     )
