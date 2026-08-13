@@ -200,8 +200,8 @@ class TestConcludeInterview:
         with patch.object(mod, "notify_telegram") as mock_notify:
             mod.lambda_handler({"chat_id": 99, "text": "I've used kubernetes in prod"}, None)
 
-        table.update_item.assert_called_once()
-        update_kwargs = table.update_item.call_args.kwargs
+        assert table.update_item.call_count == 2
+        update_kwargs = table.update_item.call_args_list[-1].kwargs
         assert update_kwargs["Key"] == {"PK": "USER#test", "SK": "PROFILE#current"}
         entry = update_kwargs["ExpressionAttributeValues"][":entry"]
         assert entry["level"] == "L3"
@@ -299,8 +299,8 @@ class TestForceFinal:
         force_msg = next((m for m in messages if m["role"] == "system" and "maximum" in m["content"]), None)
         assert force_msg is not None, "force-final system message must be injected"
 
-        table.update_item.assert_called_once()
-        entry = table.update_item.call_args.kwargs["ExpressionAttributeValues"][":entry"]
+        assert table.update_item.call_count == 2
+        entry = table.update_item.call_args_list[-1].kwargs["ExpressionAttributeValues"][":entry"]
         assert entry["level"] == "L2"
 
 
@@ -368,6 +368,88 @@ def _import_bot_app(
                 import src.bots.telegram.app as bot_mod
                 importlib.reload(bot_mod)
     return bot_mod
+
+
+# ---------------------------------------------------------------------------
+# STR-178: stray-dash slug sanitization (Bug 1) + two-call DynamoDB fix (Bug 2)
+# ---------------------------------------------------------------------------
+
+
+class TestSlugSanitization:
+    def test_stray_dash_prefix_stripped_before_interview_starts(self) -> None:
+        """'/learned - gunicorn' must start an interview for 'gunicorn', not '--gunicorn'."""
+        table = MagicMock()
+        first_q = _make_interview_response(message="Tell me about gunicorn.")
+        parse = MagicMock(return_value=_make_openai_completion(first_q))
+        mod = _import_tpv(table, parse)
+
+        with patch.object(mod, "notify_telegram") as mock_notify:
+            mod.lambda_handler({"chat_id": 42, "command": "learned", "args": "- gunicorn"}, None)
+
+        item = table.put_item.call_args.kwargs["Item"]
+        assert item["skill"] == "gunicorn"
+        notify_text = mock_notify.call_args[0][2]
+        assert "gunicorn" in notify_text
+        assert "--gunicorn" not in notify_text
+
+    def test_double_dash_prefix_stripped(self) -> None:
+        table = MagicMock()
+        parse = MagicMock(return_value=_make_openai_completion(
+            _make_interview_response(message="Q?")
+        ))
+        mod = _import_tpv(table, parse)
+
+        with patch.object(mod, "notify_telegram"):
+            mod.lambda_handler({"chat_id": 1, "command": "learned", "args": "-- gunicorn"}, None)
+
+        item = table.put_item.call_args.kwargs["Item"]
+        assert item["skill"] == "gunicorn"
+
+
+class TestVerdictWriteTwoUpdateCalls:
+    """Bug 2: _write_verdict_to_profile must use two separate update_item calls."""
+
+    def _active_session(self) -> dict:
+        return {
+            "PK": "USER#test", "SK": "INTERVIEW#SESSION",
+            "skill": "gunicorn",
+            "chat_id": 7,
+            "turn_count": 3,
+            "turns": [{"role": "assistant", "content": "Q?"}],
+            "ttl": int(time.time()) + 600,
+        }
+
+    def test_verdict_write_uses_two_separate_update_item_calls(self) -> None:
+        table = MagicMock()
+        table.get_item.return_value = {"Item": self._active_session()}
+
+        verdict_resp = _make_interview_response(
+            message="Done", is_final=True, verdict="L3", justification="Solid knowledge."
+        )
+        parse = MagicMock(return_value=_make_openai_completion(verdict_resp))
+        mod = _import_tpv(table, parse)
+
+        with patch.object(mod, "notify_telegram"):
+            mod.lambda_handler({"chat_id": 7, "text": "I run it in prod"}, None)
+
+        assert table.update_item.call_count == 2, (
+            "Expected two update_item calls: one to ensure competency_matrix exists, "
+            "one to write the nested skill entry"
+        )
+        first_call = table.update_item.call_args_list[0].kwargs
+        second_call = table.update_item.call_args_list[1].kwargs
+
+        # First call initialises the parent map
+        assert "if_not_exists(competency_matrix" in first_call["UpdateExpression"]
+        assert "#sk" not in first_call.get("ExpressionAttributeNames", {})
+
+        # Second call writes only the nested entry
+        assert "competency_matrix.#sk" in second_call["UpdateExpression"]
+        assert "if_not_exists" not in second_call["UpdateExpression"]
+        assert second_call["ExpressionAttributeNames"]["#sk"] == "gunicorn"
+        entry = second_call["ExpressionAttributeValues"][":entry"]
+        assert entry["level"] == "L3"
+        assert entry["verified"] is True
 
 
 class TestTelegramBotRouting:
