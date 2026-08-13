@@ -1,7 +1,9 @@
 """Tests for the new competency-matrix schema helpers and ProfileCommandsFunction."""
 
+import json
 import sys
 import types
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -25,12 +27,15 @@ from market_pulse_common import (  # noqa: E402
     LEVEL_LEARNING,
     REQUIRED_LEVEL_MARKET,
     SkillLevel,
+    _json_default,
     compute_market_gaps,
     get_expert_skills,
     get_learning_skills,
     is_expert_skill,
     is_learning_skill,
     make_skill_entry,
+    notify_telegram,
+    slugify,
 )
 
 
@@ -301,3 +306,64 @@ class TestHandleLearned:
         result = module.handle_learned("   ")
         assert "навичку" in result.lower() or "вкажи" in result.lower()
         table.update_item.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# STR-178: slugify sanitization (Bug 1)
+# ---------------------------------------------------------------------------
+
+
+class TestSlugify:
+    def test_plain_skill_name(self) -> None:
+        assert slugify("gunicorn") == "gunicorn"
+
+    def test_strips_leading_dash_artifact(self) -> None:
+        assert slugify("- gunicorn") == "gunicorn"
+
+    def test_strips_multiple_leading_dashes(self) -> None:
+        assert slugify("-- gunicorn") == "gunicorn"
+
+    def test_strips_trailing_dash(self) -> None:
+        assert slugify("gunicorn -") == "gunicorn"
+
+    def test_multi_word_hyphenated(self) -> None:
+        assert slugify("multi word skill") == "multi-word-skill"
+
+    def test_whitespace_only_returns_empty(self) -> None:
+        assert slugify("   ") == ""
+
+    def test_leading_dash_only_returns_empty(self) -> None:
+        assert slugify("-") == ""
+
+
+# ---------------------------------------------------------------------------
+# STR-178: Decimal JSON serialization in notify_telegram (Bug 3)
+# ---------------------------------------------------------------------------
+
+
+class TestDecimalJsonDefault:
+    def test_integer_decimal_serializes_as_int(self) -> None:
+        assert _json_default(Decimal("3")) == 3
+        assert isinstance(_json_default(Decimal("3")), int)
+
+    def test_fractional_decimal_serializes_as_float(self) -> None:
+        result = _json_default(Decimal("3.14"))
+        assert abs(result - 3.14) < 1e-9
+        assert isinstance(result, float)
+
+    def test_non_decimal_raises_type_error(self) -> None:
+        with pytest.raises(TypeError):
+            _json_default(object())
+
+
+class TestNotifyTelegramDecimal:
+    def test_decimal_chat_id_does_not_raise(self) -> None:
+        mock_lambda = MagicMock()
+        with patch("market_pulse_common._lambda_client", mock_lambda):
+            notify_telegram("notifier-fn", Decimal("55555"), "hello")
+
+        mock_lambda.invoke.assert_called_once()
+        payload_str = mock_lambda.invoke.call_args.kwargs["Payload"]
+        payload = json.loads(payload_str)
+        assert payload["chat_id"] == 55555
+        assert payload["text"] == "hello"
