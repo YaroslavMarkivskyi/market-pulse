@@ -52,8 +52,10 @@ def test_profile_both_lists_filled() -> None:
             "PK": "USER#test",
             "SK": "PROFILE#current",
             "competency_matrix": {
-                "expert": {"python", "aws"},
-                "learning": {"langgraph", "rust"},
+                "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                "aws": {"level": "L4", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                "langgraph": {"level": "L1", "verified": False, "verified_at": None},
+                "rust": {"level": "L2", "verified": False, "verified_at": None},
             },
         }
     })
@@ -80,8 +82,7 @@ def test_profile_only_expert_filled() -> None:
             "PK": "USER#test",
             "SK": "PROFILE#current",
             "competency_matrix": {
-                "expert": {"python"},
-                "learning": set(),
+                "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
             },
         }
     })
@@ -178,14 +179,14 @@ def test_profile_missing_competency_matrix_attribute() -> None:
     assert "—" in reply  # both sections degrade to empty dash
 
 
-def test_profile_missing_one_list_in_competency_matrix() -> None:
+def test_profile_skill_keyed_matrix_reads_correctly() -> None:
     table = _make_table({
         "Item": {
             "PK": "USER#test",
             "SK": "PROFILE#current",
             "competency_matrix": {
-                "expert": {"python"},
-                # "learning" key absent
+                "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                # no learning-range skills
             },
         }
     })
@@ -196,4 +197,4 @@ def test_profile_missing_one_list_in_competency_matrix() -> None:
     assert "Expert:" in reply
     assert "python" in reply
     assert "Learning:" in reply
-    assert "—" in reply  # missing learning treated as empty
+    assert "—" in reply  # no learning-range skills → dash

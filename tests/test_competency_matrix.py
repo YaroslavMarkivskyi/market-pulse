@@ -162,8 +162,11 @@ class TestComputeMarketGaps:
 # ---------------------------------------------------------------------------
 
 
-def _make_table_mock() -> MagicMock:
-    return MagicMock()
+def _make_table_mock(existing_matrix: dict | None = None) -> MagicMock:
+    mock_table = MagicMock()
+    item = {"PK": "USER#test", "SK": "PROFILE#current", "competency_matrix": existing_matrix} if existing_matrix is not None else None
+    mock_table.get_item.return_value = {"Item": item} if item is not None else {}
+    return mock_table
 
 
 @pytest.fixture()
@@ -192,7 +195,7 @@ def profile_app(monkeypatch: pytest.MonkeyPatch):
 
 
 class TestHandleSetProfile:
-    def test_expert_skills_written_with_l5(self, profile_app) -> None:
+    def test_all_skills_stored_at_l1_regardless_of_section(self, profile_app) -> None:
         module, table = profile_app
         module.handle_set_profile("expert: [python, aws]")
 
@@ -200,11 +203,11 @@ class TestHandleSetProfile:
         # First call initialises the map; second call writes the entries
         assert len(calls) == 2
         set_call_kwargs = calls[1].kwargs
-        expr = set_call_kwargs["UpdateExpression"]
-        assert "competency_matrix" in expr
-        # Each entry value must be L5
+        assert "competency_matrix" in set_call_kwargs["UpdateExpression"]
         for val in set_call_kwargs["ExpressionAttributeValues"].values():
-            assert val["level"] == "L5"
+            assert val["level"] == "L1"
+            assert val["verified"] is False
+            assert val["verified_at"] is None
 
     def test_learning_skills_written_with_l1(self, profile_app) -> None:
         module, table = profile_app
@@ -215,7 +218,7 @@ class TestHandleSetProfile:
         for val in set_call_kwargs["ExpressionAttributeValues"].values():
             assert val["level"] == "L1"
 
-    def test_mixed_expert_and_learning(self, profile_app) -> None:
+    def test_mixed_sections_all_get_l1(self, profile_app) -> None:
         module, table = profile_app
         module.handle_set_profile("expert: [python] | learning: [rust]")
 
@@ -223,8 +226,12 @@ class TestHandleSetProfile:
         assert len(calls) == 2
         values = calls[1].kwargs["ExpressionAttributeValues"]
         levels = {v["level"] for v in values.values()}
-        assert "L5" in levels
-        assert "L1" in levels
+        assert levels == {"L1"}
+
+    def test_profile_fetched_before_writing(self, profile_app) -> None:
+        module, table = profile_app
+        module.handle_set_profile("expert: [python]")
+        table.get_item.assert_called_once()
 
     def test_no_valid_section_returns_error_message(self, profile_app) -> None:
         module, table = profile_app
@@ -236,6 +243,47 @@ class TestHandleSetProfile:
         module, table = profile_app
         result = module.handle_set_profile("expert: [python]")
         assert "✅" in result
+
+    def test_verified_skill_not_overwritten(self, profile_app) -> None:
+        module, table = profile_app
+        # aws is already verified at L4
+        table.get_item.return_value = {
+            "Item": {
+                "PK": "USER#test",
+                "SK": "PROFILE#current",
+                "competency_matrix": {
+                    "aws": {"level": "L4", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                },
+            }
+        }
+        result = module.handle_set_profile("expert: [aws, python]")
+
+        # Only python should be written (aws is verified)
+        write_call = table.update_item.call_args_list[-1].kwargs
+        written_slugs = list(write_call["ExpressionAttributeNames"].values())
+        assert "python" in written_slugs
+        assert "aws" not in written_slugs
+
+        # Message informs about the skipped verified skill
+        assert "aws" in result
+        assert "✅" in result
+
+    def test_all_verified_skills_nothing_written(self, profile_app) -> None:
+        module, table = profile_app
+        table.get_item.return_value = {
+            "Item": {
+                "PK": "USER#test",
+                "SK": "PROFILE#current",
+                "competency_matrix": {
+                    "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                },
+            }
+        }
+        result = module.handle_set_profile("expert: [python]")
+
+        table.update_item.assert_not_called()
+        assert "верифіковані" in result.lower()
+        assert "python" in result
 
 
 class TestHandleLearned:
