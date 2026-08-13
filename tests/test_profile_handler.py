@@ -1,8 +1,7 @@
-"""Tests for the /profile command handler (STR-108)."""
+"""Tests for the /profile command handler (STR-175)."""
 import json
 import os
 import sys
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -43,10 +42,10 @@ def _import_profile_app(table: MagicMock):
 
 
 # ---------------------------------------------------------------------------
-# Scenario 1: both expert and learning lists filled
+# Scenario 1: mix of verified and unverified skills
 # ---------------------------------------------------------------------------
 
-def test_profile_both_lists_filled() -> None:
+def test_profile_shows_level_and_verified_status() -> None:
     table = _make_table({
         "Item": {
             "PK": "USER#test",
@@ -63,20 +62,130 @@ def test_profile_both_lists_filled() -> None:
 
     reply = mod.handle_profile()
 
-    assert "Expert:" in reply
-    assert "Learning:" in reply
+    # Both sections present
+    assert "Верифіковані навички" in reply
+    assert "Самостійно вказані" in reply
+    # Verified skills with levels
     assert "python" in reply
+    assert "L5" in reply
     assert "aws" in reply
+    assert "L4" in reply
+    # Unverified skills with levels
     assert "langgraph" in reply
+    assert "L1" in reply
     assert "rust" in reply
-    assert "—" not in reply
+    assert "L2" in reply
+    # Old binary labels must not appear
+    assert "Expert:" not in reply
+    assert "Learning:" not in reply
+
+
+def test_profile_verified_and_unverified_are_in_separate_sections() -> None:
+    table = _make_table({
+        "Item": {
+            "PK": "USER#test",
+            "SK": "PROFILE#current",
+            "competency_matrix": {
+                "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                "langgraph": {"level": "L1", "verified": False, "verified_at": None},
+            },
+        }
+    })
+    mod = _import_profile_app(table)
+
+    reply = mod.handle_profile()
+
+    verified_idx = reply.index("Верифіковані навички")
+    unverified_idx = reply.index("Самостійно вказані")
+    python_idx = reply.index("python")
+    langgraph_idx = reply.index("langgraph")
+
+    # python (verified) must appear between the two section headers
+    assert verified_idx < python_idx < unverified_idx
+    # langgraph (unverified) must appear after the unverified section header
+    assert langgraph_idx > unverified_idx
 
 
 # ---------------------------------------------------------------------------
-# Scenario 2: only expert filled, learning is empty
+# Scenario 2: profile never set (no DynamoDB item)
 # ---------------------------------------------------------------------------
 
-def test_profile_only_expert_filled() -> None:
+def test_profile_never_set() -> None:
+    table = _make_table({})
+    mod = _import_profile_app(table)
+
+    reply = mod.handle_profile()
+
+    assert "/set_profile" in reply
+    assert "Верифіковані навички" not in reply
+
+
+# ---------------------------------------------------------------------------
+# Scenario 3: malformed / partial skill entries degrade gracefully
+# ---------------------------------------------------------------------------
+
+def test_profile_malformed_skill_entry_treated_as_unverified_l1() -> None:
+    table = _make_table({
+        "Item": {
+            "PK": "USER#test",
+            "SK": "PROFILE#current",
+            "competency_matrix": {
+                "docker": {},  # missing level and verified entirely
+            },
+        }
+    })
+    mod = _import_profile_app(table)
+
+    reply = mod.handle_profile()
+
+    # Must not raise; skill appears in unverified section at L1
+    assert "docker" in reply
+    assert "L1" in reply
+    assert "Самостійно вказані" in reply
+
+
+def test_profile_missing_competency_matrix_attribute() -> None:
+    table = _make_table({
+        "Item": {
+            "PK": "USER#test",
+            "SK": "PROFILE#current",
+            # competency_matrix key is absent entirely
+        }
+    })
+    mod = _import_profile_app(table)
+
+    reply = mod.handle_profile()
+
+    # Profile header present, both sections show empty dash
+    assert "Верифіковані навички" in reply
+    assert "Самостійно вказані" in reply
+    assert "—" in reply
+
+
+# ---------------------------------------------------------------------------
+# Scenario 4: old binary output is fully absent
+# ---------------------------------------------------------------------------
+
+def test_no_old_binary_labels_in_output() -> None:
+    table = _make_table({
+        "Item": {
+            "PK": "USER#test",
+            "SK": "PROFILE#current",
+            "competency_matrix": {
+                "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
+                "langgraph": {"level": "L1", "verified": False, "verified_at": None},
+            },
+        }
+    })
+    mod = _import_profile_app(table)
+
+    reply = mod.handle_profile()
+
+    assert "🏆 Expert:" not in reply
+    assert "📚 Learning:" not in reply
+
+
+def test_profile_only_verified_skills_shows_dash_for_unverified() -> None:
     table = _make_table({
         "Item": {
             "PK": "USER#test",
@@ -90,29 +199,37 @@ def test_profile_only_expert_filled() -> None:
 
     reply = mod.handle_profile()
 
-    assert "Expert:" in reply
-    assert "Learning:" in reply
     assert "python" in reply
-    assert "—" in reply  # empty learning section shows dash
+    assert "L5" in reply
+    unverified_idx = reply.index("Самостійно вказані")
+    # dash appears after the unverified section header
+    assert "—" in reply[unverified_idx:]
 
 
-# ---------------------------------------------------------------------------
-# Scenario 3: profile never set (no DynamoDB item)
-# ---------------------------------------------------------------------------
-
-def test_profile_never_set() -> None:
-    table = _make_table({"Item": None})
-    # DynamoDB returns {} (no "Item" key) when the item doesn't exist
-    table.get_item.return_value = {}
+def test_profile_only_unverified_skills_shows_dash_for_verified() -> None:
+    table = _make_table({
+        "Item": {
+            "PK": "USER#test",
+            "SK": "PROFILE#current",
+            "competency_matrix": {
+                "langgraph": {"level": "L1", "verified": False, "verified_at": None},
+            },
+        }
+    })
     mod = _import_profile_app(table)
 
     reply = mod.handle_profile()
 
-    assert "/set_profile" in reply  # hint included
+    assert "langgraph" in reply
+    assert "L1" in reply
+    verified_idx = reply.index("Верифіковані навички")
+    unverified_idx = reply.index("Самостійно вказані")
+    # dash appears between the two section headers (in the verified section)
+    assert "—" in reply[verified_idx:unverified_idx]
 
 
 # ---------------------------------------------------------------------------
-# Scenario 4: /profile is routed via COMMAND_ROUTES to ProfileCommandsFunction
+# Routing: /profile is wired to ProfileCommandsFunction
 # ---------------------------------------------------------------------------
 
 def _import_bot_app(chat_id: str = "12345", secret: str = "secret") -> MagicMock:
@@ -126,7 +243,6 @@ def _import_bot_app(chat_id: str = "12345", secret: str = "secret") -> MagicMock
     }
     lambda_client = MagicMock()
     with patch.dict(os.environ, env):
-        # get_secret is called at module level; patch via the common layer namespace
         with patch("market_pulse_common.get_secret", return_value=secret):
             with patch("boto3.client", return_value=lambda_client):
                 import importlib
@@ -156,45 +272,3 @@ def test_unauthorized_chat_id_ignored_for_profile() -> None:
     result = bot_mod.lambda_handler(event, None)
     assert result["statusCode"] == 200
     assert json.loads(result["body"]) == "Ignored"
-
-
-# ---------------------------------------------------------------------------
-# Scenario 5: malformed DynamoDB item — missing competency_matrix attribute
-# ---------------------------------------------------------------------------
-
-def test_profile_missing_competency_matrix_attribute() -> None:
-    table = _make_table({
-        "Item": {
-            "PK": "USER#test",
-            "SK": "PROFILE#current",
-            # competency_matrix key is absent entirely
-        }
-    })
-    mod = _import_profile_app(table)
-
-    reply = mod.handle_profile()
-
-    assert "Expert:" in reply
-    assert "Learning:" in reply
-    assert "—" in reply  # both sections degrade to empty dash
-
-
-def test_profile_skill_keyed_matrix_reads_correctly() -> None:
-    table = _make_table({
-        "Item": {
-            "PK": "USER#test",
-            "SK": "PROFILE#current",
-            "competency_matrix": {
-                "python": {"level": "L5", "verified": True, "verified_at": "2024-01-01T00:00:00+00:00"},
-                # no learning-range skills
-            },
-        }
-    })
-    mod = _import_profile_app(table)
-
-    reply = mod.handle_profile()
-
-    assert "Expert:" in reply
-    assert "python" in reply
-    assert "Learning:" in reply
-    assert "—" in reply  # no learning-range skills → dash

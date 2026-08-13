@@ -5,8 +5,7 @@ import boto3
 from market_pulse_common import (
     LEVEL_EXPERT,
     LEVEL_LEARNING,
-    get_expert_skills,
-    get_learning_skills,
+    SkillLevel,
     make_skill_entry,
     notify_telegram,
     slugify,
@@ -127,13 +126,27 @@ def handle_profile() -> str:
         )
 
     matrix = item.get("competency_matrix") or {}
-    expert = sorted(get_expert_skills(matrix))
-    learning = sorted(get_learning_skills(matrix))
 
-    expert_str = ", ".join(expert) if expert else "—"
-    learning_str = ", ".join(learning) if learning else "—"
+    verified: list[tuple[str, str]] = []
+    unverified: list[tuple[str, str]] = []
 
-    return f"👤 Твій профіль:\n\n🏆 Expert: {expert_str}\n📚 Learning: {learning_str}"
+    for slug, entry in sorted(matrix.items()):
+        if not isinstance(entry, dict):
+            entry = {}
+        level = entry.get("level") or SkillLevel.L1.value
+        if bool(entry.get("verified", False)):
+            verified.append((slug, level))
+        else:
+            unverified.append((slug, level))
+
+    def _render_section(items: list[tuple[str, str]]) -> str:
+        return "\n".join(f"  • {slug} — {level}" for slug, level in items) if items else "—"
+
+    return (
+        "👤 Твій профіль:\n\n"
+        f"✅ Верифіковані навички:\n{_render_section(verified)}\n\n"
+        f"📝 Самостійно вказані:\n{_render_section(unverified)}"
+    )
 
 
 def lambda_handler(event: dict, context: object) -> dict:
