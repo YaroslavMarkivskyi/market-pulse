@@ -129,12 +129,14 @@ def _write_verdict_to_profile(skill: str, verdict: str, justification: Optional[
 
     table.update_item(
         Key=_PROFILE_KEY,
-        UpdateExpression=(
-            "SET competency_matrix = if_not_exists(competency_matrix, :empty), "
-            "competency_matrix.#sk = :entry"
-        ),
+        UpdateExpression="SET competency_matrix = if_not_exists(competency_matrix, :empty)",
+        ExpressionAttributeValues={":empty": {}},
+    )
+    table.update_item(
+        Key=_PROFILE_KEY,
+        UpdateExpression="SET competency_matrix.#sk = :entry",
         ExpressionAttributeNames={"#sk": skill},
-        ExpressionAttributeValues={":empty": {}, ":entry": entry},
+        ExpressionAttributeValues={":entry": entry},
     )
 
 
