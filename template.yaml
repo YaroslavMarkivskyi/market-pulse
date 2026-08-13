@@ -372,6 +372,29 @@ Resources:
               Resource:
                 Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
 
+  MigrateV1ToV2Function:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: migrations/
+      Handler: migrate_v1_to_v2.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 300
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: { Ref: VacanciesTable }
+      Description: >
+        One-time migration from Phase 1 binary expert/learning lists to Phase 2
+        skill-level map. Invoke manually once with payload {} or {"dry_run": true}.
+        Safe to remove from the stack after the migration has been confirmed.
+
 Outputs:
   TelegramBotWebhookUrl:
     Description: Lambda Function URL to register as the Telegram bot webhook
