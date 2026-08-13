@@ -8,7 +8,7 @@ import boto3
 from market_pulse_common import (
     DYNAMODB_REQUEST_INTERVAL_SECONDS,
     DYNAMODB_RETRY_CONFIG,
-    get_expert_skills,
+    compute_market_gaps,
     get_learning_skills,
     get_secret,
     notify_telegram,
@@ -108,14 +108,16 @@ def get_profile_item() -> dict:
 
 
 def compute_gaps(profile: dict) -> tuple[set[str], set[str]]:
-    """critical_gaps: hot skills neither known nor being learned. smart_focus: hot skills being learned."""
+    """
+    critical_gaps: hot skills where level < REQUIRED_LEVEL_MARKET (L3), including absent/unverified.
+    smart_focus: subset of critical_gaps already in the active-learning range (L1–L2).
+    """
     matrix = profile.get("competency_matrix", {})
-    expert = get_expert_skills(matrix)
-    learning = get_learning_skills(matrix)
     market_hot = set(profile.get("market_hot", []))
 
-    critical_gaps = market_hot - expert - learning
-    smart_focus = market_hot & learning
+    critical_gaps = compute_market_gaps(matrix, market_hot)
+    learning = get_learning_skills(matrix)
+    smart_focus = critical_gaps & learning
     return critical_gaps, smart_focus
 
 
