@@ -5,6 +5,7 @@ import boto3
 from market_pulse_common import (
     LEVEL_EXPERT,
     LEVEL_LEARNING,
+    SkillLevel,
     make_skill_entry,
     notify_telegram,
     slugify,
@@ -62,25 +63,43 @@ def _write_skill_entries(skill_levels: dict[str, dict]) -> None:
 
 
 def handle_set_profile(args: str) -> str:
-    """Handle '/set_profile expert: [a, b] | learning: [c, d]'."""
-    sections: dict[str, set[str]] = {}
+    """Handle '/set_profile expert: [a, b] | learning: [c, d]'.
+
+    All skills are stored at L1/unverified; true proficiency is assigned only
+    by /learned (TPV interview). Verified skills are never silently downgraded.
+    """
+    all_slugs: set[str] = set()
     for part in args.split("|"):
         if ":" not in part:
             continue
-        key, _, value = part.partition(":")
-        sections[key.strip().lower()] = parse_skill_list(value)
+        _, _, value = part.partition(":")
+        all_slugs |= parse_skill_list(value)
 
-    skill_levels: dict[str, dict] = {}
-    for slug in sections.get("expert", set()):
-        skill_levels[slug] = make_skill_entry(LEVEL_EXPERT)
-    for slug in sections.get("learning", set()):
-        skill_levels[slug] = make_skill_entry(LEVEL_LEARNING)
-
-    if not skill_levels:
+    if not all_slugs:
         return "Не вдалося розпізнати команду. Формат: /set_profile expert: [python, aws] | learning: [langgraph]"
 
+    response = table.get_item(Key=_PROFILE_KEY)
+    item = response.get("Item") or {}
+    matrix = item.get("competency_matrix") or {}
+
+    verified_skipped: list[str] = []
+    to_write: dict[str, dict] = {}
+    for slug in all_slugs:
+        if matrix.get(slug, {}).get("verified"):
+            verified_skipped.append(slug)
+        else:
+            to_write[slug] = make_skill_entry(LEVEL_LEARNING)
+
+    if not to_write:
+        skipped_str = ", ".join(sorted(verified_skipped))
+        return f"ℹ️ Усі вказані навички вже верифіковані, їх рівень залишено без змін: {skipped_str}."
+
     _ensure_matrix_exists()
-    _write_skill_entries(skill_levels)
+    _write_skill_entries(to_write)
+
+    if verified_skipped:
+        skipped_str = ", ".join(sorted(verified_skipped))
+        return f"✅ Профіль оновлено.\nℹ️ Верифіковані навички залишено без змін: {skipped_str}."
     return "✅ Профіль успішно оновлено."
 
 
@@ -107,13 +126,27 @@ def handle_profile() -> str:
         )
 
     matrix = item.get("competency_matrix") or {}
-    expert = sorted(matrix.get("expert") or set())
-    learning = sorted(matrix.get("learning") or set())
 
-    expert_str = ", ".join(expert) if expert else "—"
-    learning_str = ", ".join(learning) if learning else "—"
+    verified: list[tuple[str, str]] = []
+    unverified: list[tuple[str, str]] = []
 
-    return f"👤 Твій профіль:\n\n🏆 Expert: {expert_str}\n📚 Learning: {learning_str}"
+    for slug, entry in sorted(matrix.items()):
+        if not isinstance(entry, dict):
+            entry = {}
+        level = entry.get("level") or SkillLevel.L1.value
+        if bool(entry.get("verified", False)):
+            verified.append((slug, level))
+        else:
+            unverified.append((slug, level))
+
+    def _render_section(items: list[tuple[str, str]]) -> str:
+        return "\n".join(f"  • {slug} — {level}" for slug, level in items) if items else "—"
+
+    return (
+        "👤 Твій профіль:\n\n"
+        f"✅ Верифіковані навички:\n{_render_section(verified)}\n\n"
+        f"📝 Самостійно вказані:\n{_render_section(unverified)}"
+    )
 
 
 def lambda_handler(event: dict, context: object) -> dict:
