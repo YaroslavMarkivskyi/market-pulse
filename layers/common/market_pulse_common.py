@@ -119,7 +119,11 @@ def get_secret(param_name: str) -> str:
 
 def slugify(value: str) -> str:
     """Convert a name into a key-safe slug for use in a partition key (lowercase, hyphenated)."""
-    return "-".join(value.strip().lower().split()).strip("-")
+    import re
+    # Replace punctuation (anything not alphanumeric, space, or hyphen) with a space so
+    # adjacent words separated only by punctuation (e.g. "foo(bar)") get a separator.
+    spaced = re.sub(r"[^\w\s-]", " ", value.lower())
+    return re.sub(r"[-\s]+", "-", spaced).strip("-")
 
 
 def _json_default(obj: object) -> int | float | str:
