@@ -17,7 +17,7 @@ NOTIFIER_FUNCTION_NAME = os.environ["NOTIFIER_FUNCTION_NAME"]
 OPENAI_API_KEY_PARAM = os.environ["OPENAI_API_KEY_PARAM"]
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
 
-SESSION_TTL_SECONDS = 1800  # 30 minutes (NFR-R-01)
+SESSION_TTL_SECONDS = 3600  # 60 minutes (raised in STR-188 to cover proactive daily push)
 MAX_TURNS = 15
 
 _SESSION_KEY = {"PK": USER_PK, "SK": "INTERVIEW#SESSION"}
@@ -206,7 +206,7 @@ def lambda_handler(event: dict, context: object) -> dict:
                 notify_telegram(
                     NOTIFIER_FUNCTION_NAME,
                     chat_id,
-                    "Сесія інтерв'ю прострочена (30 хв без відповіді). Почни заново: /learned <навичка>",
+                    "Сесія інтерв'ю прострочена (60 хв без відповіді). Почни заново: /learned <навичка>",
                 )
             elif session is not None:
                 _continue_interview(session, user_message)

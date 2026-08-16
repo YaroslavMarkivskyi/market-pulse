@@ -372,6 +372,64 @@ Resources:
               Resource:
                 Fn::Sub: 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
 
+  DailyInterviewPushFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/schedulers/daily_interview_push/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          USER_PK: 'USER#default'
+          TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+          TPV_INTERVIEW_FUNCTION_NAME: { Ref: TpvInterviewFunction }
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: { Ref: VacanciesTable }
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: { Fn::GetAtt: [TpvInterviewFunction, Arn] }
+
+  # EventBridge Scheduler uses Europe/Kyiv timezone so the 21:00 trigger is
+  # automatically DST-aware — no manual UTC offset adjustment needed twice a year.
+  DailyInterviewPushSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: 'cron(0 21 * * ? *)'
+      ScheduleExpressionTimezone: 'Europe/Kyiv'
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: { Fn::GetAtt: [DailyInterviewPushFunction, Arn] }
+        RoleArn: { Fn::GetAtt: [DailyInterviewPushSchedulerRole, Arn] }
+
+  DailyInterviewPushSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeDailyInterviewPush
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: { Fn::GetAtt: [DailyInterviewPushFunction, Arn] }
+
   MigrateV1ToV2Function:
     Type: AWS::Serverless::Function
     Properties:
