@@ -323,7 +323,7 @@ class TestNoActiveSession:
         mock_notify.assert_not_called()
         assert result["statusCode"] == 200
 
-    def test_expired_session_ttl_is_treated_as_no_session(self) -> None:
+    def test_expired_session_notifies_user(self) -> None:
         table = MagicMock()
         table.get_item.return_value = {
             "Item": {
@@ -341,7 +341,10 @@ class TestNoActiveSession:
             mod.lambda_handler({"chat_id": 42, "text": "hello"}, None)
 
         parse.assert_not_called()
-        mock_notify.assert_not_called()
+        mock_notify.assert_called_once()
+        notify_text = mock_notify.call_args[0][2]
+        assert "прострочена" in notify_text
+        assert "/learned" in notify_text
 
 
 # ---------------------------------------------------------------------------
@@ -404,6 +407,28 @@ class TestSlugSanitization:
 
         item = table.put_item.call_args.kwargs["Item"]
         assert item["skill"] == "gunicorn"
+
+
+    def test_parentheses_and_commas_stripped_from_slug(self) -> None:
+        """'threads(mutex, queue)' must produce 'threads-mutex-queue', not 'threads(mutex,-queue)'."""
+        table = MagicMock()
+        parse = MagicMock(return_value=_make_openai_completion(
+            _make_interview_response(message="Q?")
+        ))
+        mod = _import_tpv(table, parse)
+
+        with patch.object(mod, "notify_telegram"):
+            mod.lambda_handler({"chat_id": 1, "command": "learned", "args": "threads(mutex, queue)"}, None)
+
+        item = table.put_item.call_args.kwargs["Item"]
+        assert item["skill"] == "threads-mutex-queue"
+
+    def test_slug_no_leading_trailing_punctuation(self) -> None:
+        from market_pulse_common import slugify
+        assert slugify("(optional) typing") == "optional-typing"
+        assert slugify("rust, go") == "rust-go"
+        assert slugify("threads(mutex, queue)") == "threads-mutex-queue"
+
 
 
 class TestVerdictWriteTwoUpdateCalls:
