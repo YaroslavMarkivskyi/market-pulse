@@ -17,7 +17,7 @@ NOTIFIER_FUNCTION_NAME = os.environ["NOTIFIER_FUNCTION_NAME"]
 OPENAI_API_KEY_PARAM = os.environ["OPENAI_API_KEY_PARAM"]
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
 
-SESSION_TTL_SECONDS = 900  # 15 minutes (NFR-R-01)
+SESSION_TTL_SECONDS = 1800  # 30 minutes (NFR-R-01)
 MAX_TURNS = 15
 
 _SESSION_KEY = {"PK": USER_PK, "SK": "INTERVIEW#SESSION"}
@@ -110,6 +110,9 @@ def _delete_session() -> None:
     table.delete_item(Key=_SESSION_KEY)
 
 
+_SESSION_EXPIRED = object()  # sentinel: item existed but TTL has passed
+
+
 def _load_session() -> Optional[dict]:
     response = table.get_item(Key=_SESSION_KEY)
     item = response.get("Item")
@@ -117,7 +120,7 @@ def _load_session() -> Optional[dict]:
         return None
     # Guard against items not yet purged after TTL expiry
     if item.get("ttl", 0) < _now_epoch():
-        return None
+        return _SESSION_EXPIRED  # type: ignore[return-value]
     return item
 
 
@@ -198,7 +201,14 @@ def lambda_handler(event: dict, context: object) -> dict:
         user_message = event.get("text", "").strip()
         if user_message:
             session = _load_session()
-            if session is not None:
+            if session is _SESSION_EXPIRED:
+                print(f"[tpv] session expired for chat_id={chat_id}, notifying user")
+                notify_telegram(
+                    NOTIFIER_FUNCTION_NAME,
+                    chat_id,
+                    "Сесія інтерв'ю прострочена (30 хв без відповіді). Почни заново: /learned <навичка>",
+                )
+            elif session is not None:
                 _continue_interview(session, user_message)
 
     return {"statusCode": 200, "body": json.dumps("OK")}
