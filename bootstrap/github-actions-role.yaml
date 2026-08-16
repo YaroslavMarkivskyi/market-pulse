@@ -1,17 +1,17 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Bootstrap stack — OIDC identity provider + GitHub Actions deploy role for
-  the market-pulse repository. Deploy this stack ONCE (manually or via a
-  separate privileged pipeline) before running the main SAM deploy workflow.
+  Documents the GitHub Actions deploy role for market-pulse. The role
+  (market-pulse-github-actions-deploy) and the token.actions.githubusercontent.com
+  OIDC provider it trusts already exist in the account, created by hand on
+  2026-07-03 — there is no CloudFormation stack managing them today. This
+  template is NOT currently deployed; treat it as documentation of the
+  intended permissions and keep it in sync by hand when the live inline
+  policy (market-pulse-deploy-permissions) changes.
 
-  To deploy:
-    aws cloudformation deploy \
-      --stack-name market-pulse-bootstrap \
-      --template-file bootstrap/github-actions-role.yaml \
-      --capabilities CAPABILITY_NAMED_IAM \
-      --region eu-central-1
-
-  To update permissions without recreating the role, just re-deploy this stack.
+  To actually bring this under CloudFormation management, the existing role
+  and OIDC provider would need to be brought in via `aws cloudformation
+  create-change-set --change-set-type IMPORT` (plain `deploy`/`create-stack`
+  will fail with EntityAlreadyExists on both resources) — see STR-189.
 
 Parameters:
   GitHubOrg:
@@ -31,18 +31,13 @@ Parameters:
 
 Resources:
 
-  GitHubOidcProvider:
-    Type: AWS::IAM::OIDCProvider
-    # If the provider already exists in the account, import this resource or
-    # comment it out and supply the ARN directly in the role trust policy below.
-    DeletionPolicy: Retain
-    Properties:
-      Url: https://token.actions.githubusercontent.com
-      ClientIdList:
-        - sts.amazonaws.com
-      ThumbprintList:
-        - 6938fd4d98bab03faadb97b34396831e3780aea1
-        - 1c58a3a8518e8759bf075b76b750d4f2df264fcd
+  # NOTE: the token.actions.githubusercontent.com OIDC provider already
+  # exists in this account (created 2026-07-03, outside any stack). Creating
+  # an AWS::IAM::OIDCProvider for the same URL here would fail with
+  # EntityAlreadyExists, so this template references the existing provider
+  # by ARN instead of declaring the resource. If this stack is ever deployed
+  # for real, either `cloudformation import` the existing provider under a
+  # logical id, or leave it referenced as below.
 
   GitHubActionsDeployRole:
     Type: AWS::IAM::Role
@@ -53,7 +48,7 @@ Resources:
         Statement:
           - Effect: Allow
             Principal:
-              Federated: !GetAtt GitHubOidcProvider.Arn
+              Federated: !Sub 'arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
               StringEquals:
@@ -144,9 +139,11 @@ Resources:
                   - lambda:GetFunctionUrlConfig
                   - lambda:TagResource
                   - lambda:UntagResource
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:market-pulse-*'
+                  - !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:layer:market-pulse-*'
 
-              # ── IAM (for CAPABILITY_IAM — roles/policies created by SAM) ────
+              # ── IAM (for CAPABILITY_IAM — roles created by SAM for its functions) ──
               - Sid: IAMForSAM
                 Effect: Allow
                 Action:
@@ -157,19 +154,15 @@ Resources:
                   - iam:PutRolePolicy
                   - iam:DeleteRolePolicy
                   - iam:GetRolePolicy
+                  - iam:ListRolePolicies
                   - iam:AttachRolePolicy
                   - iam:DetachRolePolicy
+                  - iam:ListAttachedRolePolicies
                   - iam:PassRole
                   - iam:TagRole
                   - iam:UntagRole
-                  - iam:CreatePolicy
-                  - iam:DeletePolicy
-                  - iam:GetPolicy
-                  - iam:GetPolicyVersion
-                  - iam:ListPolicyVersions
-                  - iam:CreatePolicyVersion
-                  - iam:DeletePolicyVersion
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:iam::${AWS::AccountId}:role/market-pulse-*'
 
               # ── DynamoDB ─────────────────────────────────────────────────────
               - Sid: DynamoDB
@@ -185,18 +178,8 @@ Resources:
                   - dynamodb:TagResource
                   - dynamodb:ListTagsOfResource
                   - dynamodb:DescribeStream
-                Resource: '*'
-
-              # ── CloudWatch Logs ───────────────────────────────────────────────
-              - Sid: CloudWatchLogs
-                Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:DeleteLogGroup
-                  - logs:DescribeLogGroups
-                  - logs:PutRetentionPolicy
-                  - logs:TagResource
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/market_pulse_vacancies'
 
               # ── EventBridge Rules (used by SAM Schedule events) ───────────────
               - Sid: EventBridgeRules
@@ -209,10 +192,13 @@ Resources:
                   - events:RemoveTargets
                   - events:ListTargetsByRule
                   - events:TagResource
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:events:${AWS::Region}:${AWS::AccountId}:rule/market-pulse-*'
 
               # ── EventBridge Scheduler (AWS::Scheduler::Schedule) ─────────────
               # Required since STR-188 added DailyInterviewPushSchedule.
+              # Applied directly to the live role's inline policy on 2026-08-16
+              # (see STR-189) — kept in sync here for documentation purposes.
               - Sid: EventBridgeScheduler
                 Effect: Allow
                 Action:
@@ -220,14 +206,9 @@ Resources:
                   - scheduler:GetSchedule
                   - scheduler:UpdateSchedule
                   - scheduler:DeleteSchedule
-                  - scheduler:ListSchedules
                   - scheduler:TagResource
-                  - scheduler:UntagResource
-                  - scheduler:GetScheduleGroup
-                  - scheduler:CreateScheduleGroup
-                  - scheduler:DeleteScheduleGroup
-                  - scheduler:ListScheduleGroups
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/market-pulse-*'
 
 Outputs:
   RoleArn:
