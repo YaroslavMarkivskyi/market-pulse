@@ -222,6 +222,39 @@ Resources:
             # Sunday 10:00 Kyiv time (EEST, UTC+3) = 07:00 UTC
             Schedule: 'cron(0 7 ? * SUN *)'
 
+  DailyDouVacancyDigestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/reporters/dou_daily/
+      Handler: app.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 300
+      MemorySize: 256
+      Layers:
+        - { Ref: CommonLayer }
+      Environment:
+        Variables:
+          VACANCIES_TABLE: { Ref: VacanciesTable }
+          TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+          NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: { Ref: VacanciesTable }
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: { Fn::GetAtt: [TelegramNotifierFunction, Arn] }
+      Events:
+        ScheduleEvent:
+          Type: Schedule
+          Properties:
+            # 22:00 Kyiv EEST (UTC+3) = 19:00 UTC.
+            # In EET (UTC+2, winter) this fires at 21:00 Kyiv — 1 hour early.
+            # EventBridge cron does not observe DST; same pattern as STR-188.
+            Schedule: 'cron(0 19 * * ? *)'
+
   MarketDataAggregatorFunction:
     Type: AWS::Serverless::Function
     Properties:
