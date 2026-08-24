@@ -81,7 +81,11 @@ def build_summary(vacancy: dict) -> str:
 def format_entry(index: int, vacancy: dict) -> str:
     """Format a single vacancy as a numbered Telegram block."""
     title = vacancy.get("title", "Без назви")
-    url = vacancy.get("url", "")
+    # Strip tracking query params (e.g. ?utm_source=jobsrss) — the underscore in
+    # "utm_source" is parsed as a Markdown italic marker by Telegram, and an odd
+    # number of vacancies in one message leaves one unmatched, causing the whole
+    # sendMessage call to fail with "can't parse entities" (see STR-190).
+    url = vacancy.get("url", "").split("?")[0]
     summary = build_summary(vacancy)
     return f"{index}. *{title}*\n{summary}\n🔗 {url}"
 
