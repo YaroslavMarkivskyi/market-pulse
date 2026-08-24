@@ -105,6 +105,47 @@ class TestBuildSummary:
 
 
 # ---------------------------------------------------------------------------
+# format_entry — URL sanitization (STR-190)
+# ---------------------------------------------------------------------------
+
+
+class TestFormatEntryUrl:
+    def test_tracking_query_string_stripped(self, digest_app) -> None:
+        module, _ = digest_app
+        vacancy = {
+            "status": "PROCESSED",
+            "title": "Python Developer",
+            "url": "https://jobs.dou.ua/companies/acme/vacancies/1/?utm_source=jobsrss",
+            "seniority": "Middle",
+            "english_level": "",
+            "skills": [],
+        }
+        entry = module.format_entry(1, vacancy)
+        assert "utm_source" not in entry
+        assert entry.endswith("https://jobs.dou.ua/companies/acme/vacancies/1/")
+
+    def test_odd_vacancy_count_no_longer_leaves_unmatched_underscore(self, digest_app) -> None:
+        """Regression: an odd number of raw ?utm_source=... URLs in one message left an
+        unmatched '_' for Telegram's legacy Markdown parser, causing sendMessage to fail
+        with 'can't parse entities' and the whole digest to silently never arrive."""
+        module, _ = digest_app
+        vacancies = [
+            {
+                "status": "PROCESSED",
+                "title": f"Job {i}",
+                "url": f"https://jobs.dou.ua/companies/acme/vacancies/{i}/?utm_source=jobsrss",
+                "seniority": "Middle",
+                "english_level": "",
+                "skills": [],
+            }
+            for i in range(7)  # odd count — used to trigger the bug
+        ]
+        messages = module.build_messages(vacancies, "21.08.2026")
+        underscore_count = sum(msg.count("_") for msg in messages)
+        assert underscore_count % 2 == 0
+
+
+# ---------------------------------------------------------------------------
 # build_messages — splitting logic
 # ---------------------------------------------------------------------------
 
