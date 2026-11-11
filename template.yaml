@@ -444,6 +444,8 @@ Resources:
   DailyInterviewPushSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:
+      # Disabled: the Telegram webhook is removed, so interview answers cannot be received.
+      State: DISABLED
       ScheduleExpression: 'cron(0 21 * * ? *)'
       ScheduleExpressionTimezone: 'Europe/Kyiv'
       FlexibleTimeWindow:
