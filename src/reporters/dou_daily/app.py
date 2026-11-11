@@ -11,7 +11,9 @@ from boto3.dynamodb.conditions import Attr, Key
 from market_pulse_common import DYNAMODB_REQUEST_INTERVAL_SECONDS, DYNAMODB_RETRY_CONFIG, notify_telegram
 
 VACANCIES_TABLE = os.environ["VACANCIES_TABLE"]
-TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+TELEGRAM_GROUP_CHAT_ID = os.environ["TELEGRAM_GROUP_CHAT_ID"]
+# Optional topic id inside a forum supergroup; empty means the group's General thread.
+TELEGRAM_GROUP_THREAD_ID = int(os.environ["TELEGRAM_GROUP_THREAD_ID"]) if os.environ.get("TELEGRAM_GROUP_THREAD_ID") else None
 NOTIFIER_FUNCTION_NAME = os.environ["NOTIFIER_FUNCTION_NAME"]
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -122,7 +124,13 @@ def lambda_handler(event: dict, context: object) -> dict:
     messages = build_messages(vacancies, date_label)
 
     for msg in messages:
-        notify_telegram(NOTIFIER_FUNCTION_NAME, TELEGRAM_CHAT_ID, msg, parse_mode="Markdown")
+        notify_telegram(
+            NOTIFIER_FUNCTION_NAME,
+            TELEGRAM_GROUP_CHAT_ID,
+            msg,
+            parse_mode="Markdown",
+            message_thread_id=TELEGRAM_GROUP_THREAD_ID,
+        )
 
     print(f"Daily digest sent: {len(vacancies)} vacancies in {len(messages)} message(s).")
     return {"statusCode": 200, "body": json.dumps(f"Digest sent: {len(vacancies)} vacancies")}

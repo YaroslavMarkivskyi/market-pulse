@@ -36,7 +36,8 @@ def digest_app(monkeypatch: pytest.MonkeyPatch):
     sys.path.insert(0, "src/reporters/dou_daily")
 
     monkeypatch.setenv("VACANCIES_TABLE", "test-table")
-    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+    monkeypatch.setenv("TELEGRAM_GROUP_CHAT_ID", "-100123")
+    monkeypatch.setenv("TELEGRAM_GROUP_THREAD_ID", "7")
     monkeypatch.setenv("NOTIFIER_FUNCTION_NAME", "notifier")
 
     mock_table = MagicMock()
@@ -185,6 +186,8 @@ class TestLambdaHandler:
         mock_notify.assert_called_once()
         call_args = mock_notify.call_args
         assert "Python Dev" in call_args.args[2]
+        assert call_args.args[1] == "-100123"
+        assert call_args.kwargs["message_thread_id"] == 7
         assert result["statusCode"] == 200
 
     def test_multiple_messages_each_sent(self, digest_app) -> None:

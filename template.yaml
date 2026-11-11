@@ -20,6 +20,13 @@ Parameters:
   TelegramChatId:
     Type: String
     Description: Telegram chat ID the weekly digest is sent to
+  TelegramGroupChatId:
+    Type: String
+    Description: Telegram group chat ID the daily DOU vacancy digest is sent to
+  TelegramGroupThreadId:
+    Type: String
+    Default: ''
+    Description: Optional topic (message_thread_id) in the group; empty sends to the General thread
 
 Resources:
 
@@ -237,7 +244,8 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+          TELEGRAM_GROUP_CHAT_ID: { Ref: TelegramGroupChatId }
+          TELEGRAM_GROUP_THREAD_ID: { Ref: TelegramGroupThreadId }
           NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
       Policies:
         - DynamoDBReadPolicy:
