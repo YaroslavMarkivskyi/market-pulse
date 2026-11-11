@@ -20,6 +20,13 @@ Parameters:
   TelegramChatId:
     Type: String
     Description: Telegram chat ID the weekly digest is sent to
+  TelegramGroupChatId:
+    Type: String
+    Description: Telegram group chat ID the daily DOU vacancy digest is sent to
+  TelegramGroupThreadId:
+    Type: String
+    Default: ''
+    Description: Optional topic (message_thread_id) in the group; empty sends to the General thread
 
 Resources:
 
@@ -128,6 +135,8 @@ Resources:
           Properties:
             #cron(Minutes Hours Day-of-month Month Day-of-week Year)
             Schedule: 'cron(0 9,15 * * ? *)'
+            # Disabled: only the DOU pipeline is kept.
+            Enabled: false
 
   DouAnalyzerFunction:
     Type: AWS::Serverless::Function
@@ -221,6 +230,8 @@ Resources:
           Properties:
             # Sunday 10:00 Kyiv time (EEST, UTC+3) = 07:00 UTC
             Schedule: 'cron(0 7 ? * SUN *)'
+            # Disabled: the daily DOU digest in the group replaces the personal weekly digest.
+            Enabled: false
 
   DailyDouVacancyDigestFunction:
     Type: AWS::Serverless::Function
@@ -237,7 +248,8 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
+          TELEGRAM_GROUP_CHAT_ID: { Ref: TelegramGroupChatId }
+          TELEGRAM_GROUP_THREAD_ID: { Ref: TelegramGroupThreadId }
           NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
       Policies:
         - DynamoDBReadPolicy:
@@ -280,6 +292,8 @@ Resources:
           Properties:
             # Saturday 23:00 UTC = Sunday 02:00 Kyiv time (EEST, UTC+3)
             Schedule: 'cron(0 23 ? * SAT *)'
+            # Disabled: only the DOU pipeline is kept.
+            Enabled: false
 
   TelegramBotFunction:
     Type: AWS::Serverless::Function
@@ -436,6 +450,8 @@ Resources:
   DailyInterviewPushSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:
+      # Disabled: the Telegram webhook is removed, so interview answers cannot be received.
+      State: DISABLED
       ScheduleExpression: 'cron(0 21 * * ? *)'
       ScheduleExpressionTimezone: 'Europe/Kyiv'
       FlexibleTimeWindow:

@@ -132,11 +132,19 @@ def _json_default(obj: object) -> int | float | str:
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
-def notify_telegram(notifier_function_name: str, chat_id, text: str, parse_mode: str | None = None) -> None:
+def notify_telegram(
+    notifier_function_name: str,
+    chat_id,
+    text: str,
+    parse_mode: str | None = None,
+    message_thread_id: int | None = None,
+) -> None:
     """Fire-and-forget a Telegram message through the shared notifier lambda."""
     payload = {"chat_id": chat_id, "text": text}
     if parse_mode:
         payload["parse_mode"] = parse_mode
+    if message_thread_id is not None:
+        payload["message_thread_id"] = message_thread_id
 
     _lambda_client.invoke(
         FunctionName=notifier_function_name,
