@@ -228,6 +228,8 @@ Resources:
           Properties:
             # Sunday 10:00 Kyiv time (EEST, UTC+3) = 07:00 UTC
             Schedule: 'cron(0 7 ? * SUN *)'
+            # Disabled: the daily DOU digest in the group replaces the personal weekly digest.
+            Enabled: false
 
   DailyDouVacancyDigestFunction:
     Type: AWS::Serverless::Function
