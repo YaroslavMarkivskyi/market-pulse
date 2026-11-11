@@ -135,6 +135,8 @@ Resources:
           Properties:
             #cron(Minutes Hours Day-of-month Month Day-of-week Year)
             Schedule: 'cron(0 9,15 * * ? *)'
+            # Disabled: only the DOU pipeline is kept.
+            Enabled: false
 
   DouAnalyzerFunction:
     Type: AWS::Serverless::Function
@@ -290,6 +292,8 @@ Resources:
           Properties:
             # Saturday 23:00 UTC = Sunday 02:00 Kyiv time (EEST, UTC+3)
             Schedule: 'cron(0 23 ? * SAT *)'
+            # Disabled: only the DOU pipeline is kept.
+            Enabled: false
 
   TelegramBotFunction:
     Type: AWS::Serverless::Function
