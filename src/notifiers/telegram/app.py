@@ -13,7 +13,8 @@ telegram_bot_token = get_secret(TELEGRAM_BOT_TOKEN_PARAM)
 def lambda_handler(event, context):
     """Single point of contact with the Telegram Bot API.
 
-    Expected event: {"chat_id": int|str, "text": str, "parse_mode": str (optional)}
+    Expected event: {"chat_id": int|str, "text": str, "parse_mode": str (optional),
+    "message_thread_id": int (optional, topic id in a forum supergroup)}
     """
     chat_id = event["chat_id"]
     text = event["text"]
@@ -22,6 +23,9 @@ def lambda_handler(event, context):
     payload = {"chat_id": chat_id, "text": text}
     if parse_mode:
         payload["parse_mode"] = parse_mode
+    message_thread_id = event.get("message_thread_id")
+    if message_thread_id is not None:
+        payload["message_thread_id"] = message_thread_id
 
     request = urllib.request.Request(
         f"https://api.telegram.org/bot{telegram_bot_token}/sendMessage",

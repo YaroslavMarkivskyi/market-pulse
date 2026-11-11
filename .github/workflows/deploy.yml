@@ -54,4 +54,6 @@ jobs:
               DouRssUrl="${{ vars.DOU_RSS_URL || 'https://jobs.dou.ua/vacancies/feeds/?category=Python' }}" \
               MaxVacancies="${{ vars.MAX_VACANCIES || '100' }}" \
               OpenAiModel="${{ vars.OPENAI_MODEL || 'gpt-4o-mini' }}" \
-              TelegramChatId="${{ vars.TELEGRAM_CHAT_ID }}"
+              TelegramChatId="${{ vars.TELEGRAM_CHAT_ID }}" \
+              TelegramGroupChatId="${{ vars.TELEGRAM_GROUP_CHAT_ID }}" \
+              TelegramGroupThreadId="${{ vars.TELEGRAM_GROUP_THREAD_ID }}"

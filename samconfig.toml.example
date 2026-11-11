@@ -15,4 +15,6 @@ parameter_overrides = [
   "MaxVacancies=10",
   "OpenAiModel=gpt-4o-mini",
   "TelegramChatId=REPLACE_WITH_YOUR_TELEGRAM_CHAT_ID",
+  "TelegramGroupChatId=REPLACE_WITH_YOUR_TELEGRAM_GROUP_CHAT_ID",
+  "TelegramGroupThreadId=",
 ]
