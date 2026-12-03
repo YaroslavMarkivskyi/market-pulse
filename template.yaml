@@ -27,6 +27,10 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional topic (message_thread_id) in the group; empty sends to the General thread
+  UserPk:
+    Type: String
+    Default: 'USER#default'
+    Description: DynamoDB partition key for the user profile (e.g. USER#<username>)
 
 Resources:
 
@@ -204,7 +208,7 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          USER_PK: 'USER#default'
+          USER_PK: { Ref: UserPk }
           OPENAI_API_KEY_PARAM: /market-pulse/openai-api-key
           OPENAI_MODEL: { Ref: OpenAiModel }
           TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
@@ -282,7 +286,7 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          USER_PK: 'USER#default'
+          USER_PK: { Ref: UserPk }
       Policies:
         - DynamoDBCrudPolicy:
             TableName: { Ref: VacanciesTable }
@@ -311,7 +315,7 @@ Resources:
         AuthType: NONE
       Environment:
         Variables:
-          USER_PK: 'USER#default'
+          USER_PK: { Ref: UserPk }
           TELEGRAM_WEBHOOK_SECRET_PARAM: /market-pulse/telegram-webhook-secret
           TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
           PROFILE_COMMANDS_FUNCTION_NAME: { Ref: ProfileCommandsFunction }
@@ -348,7 +352,7 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          USER_PK: 'USER#default'
+          USER_PK: { Ref: UserPk }
           NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
           OPENAI_API_KEY_PARAM: /market-pulse/openai-api-key
           OPENAI_MODEL: { Ref: TpvOpenAiModel }
@@ -383,7 +387,7 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          USER_PK: 'USER#default'
+          USER_PK: { Ref: UserPk }
           NOTIFIER_FUNCTION_NAME: { Ref: TelegramNotifierFunction }
       Policies:
         - DynamoDBCrudPolicy:
@@ -434,7 +438,7 @@ Resources:
       Environment:
         Variables:
           VACANCIES_TABLE: { Ref: VacanciesTable }
-          USER_PK: 'USER#default'
+          USER_PK: { Ref: UserPk }
           TELEGRAM_CHAT_ID: { Ref: TelegramChatId }
           TPV_INTERVIEW_FUNCTION_NAME: { Ref: TpvInterviewFunction }
       Policies:

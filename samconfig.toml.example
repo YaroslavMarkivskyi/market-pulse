@@ -17,4 +17,5 @@ parameter_overrides = [
   "TelegramChatId=REPLACE_WITH_YOUR_TELEGRAM_CHAT_ID",
   "TelegramGroupChatId=REPLACE_WITH_YOUR_TELEGRAM_GROUP_CHAT_ID",
   "TelegramGroupThreadId=",
+  "UserPk=USER#default",
 ]

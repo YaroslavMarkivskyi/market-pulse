@@ -73,7 +73,7 @@ across functions.
 | `source#softserve` | `vacancy#<slug>` | Same shape as DOU vacancies, but scraped from SoftServe and deduped by vacancy slug |
 | `skill#<slug>` | `vacancy#<id>` | Lookup entity for fast "which vacancies require X" queries |
 | `architecture#<slug>` | `vacancy#<id>` | Same, for architecture patterns |
-| `USER#default` | `PROFILE#current` | `competency_matrix`: `expert`/`learning`/`market_hot`/`market_niche` (DynamoDB String Sets) |
+| `USER#<username>` | `PROFILE#current` | `competency_matrix`: `expert`/`learning`/`market_hot`/`market_niche` (DynamoDB String Sets) |
 
 ## Prerequisites
 
@@ -135,17 +135,23 @@ curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
 A push to `main` (touching `src/**` or `template.yaml`) automatically builds and deploys the stack
 via OIDC (no long-lived AWS keys in GitHub).
 
-**One-time AWS setup** (IAM OIDC provider + the `market-pulse-github-actions-deploy` role, scoped
-to just this stack's resources) is already done — see `.github/workflows/deploy.yml` for the role
-ARN details.
+**One-time AWS setup:** create an IAM OIDC provider for `token.actions.githubusercontent.com` and the
+`market-pulse-github-actions-deploy` role scoped to this stack's resources (see
+`bootstrap/github-actions-role.yaml` for the exact policy).
 
 **GitHub → Settings → Secrets and variables → Actions:**
 
 | Type | Name | Value |
 |---|---|---|
+| Secret | `AWS_DEPLOY_ROLE_ARN` | ARN of the IAM OIDC deploy role (`arn:aws:iam::<ACCOUNT_ID>:role/market-pulse-github-actions-deploy`) |
 | Secret | `OPENAI_API_KEY` | same key as in SSM |
 | Secret | `TELEGRAM_BOT_TOKEN` | same token as in SSM |
-| Variable | `TELEGRAM_CHAT_ID` | your chat_id |
+| Variable | `SAM_S3_BUCKET` | S3 bucket for SAM deployment artifacts |
+| Variable | `AWS_REGION` | (optional, defaults to `eu-central-1`) |
+| Variable | `USER_PK` | (optional, defaults to `USER#default`) |
+| Variable | `TELEGRAM_CHAT_ID` | your personal chat_id |
+| Variable | `TELEGRAM_GROUP_CHAT_ID` | Telegram group chat_id for daily DOU digest |
+| Variable | `TELEGRAM_GROUP_THREAD_ID` | (optional) topic/thread ID in a forum supergroup |
 | Variable | `DOU_RSS_URL` | (optional, workflow has a default) |
 | Variable | `MAX_VACANCIES` | (optional) |
 | Variable | `OPENAI_MODEL` | (optional) |
