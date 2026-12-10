@@ -25,11 +25,14 @@ dynamodb = boto3.resource("dynamodb", config=DYNAMODB_RETRY_CONFIG)
 table = dynamodb.Table(VACANCIES_TABLE)
 
 
-def today_kyiv_window() -> tuple[str, str]:
-    """Return (start_iso, end_iso) UTC ISO timestamps bracketing today's Kyiv calendar day."""
+def previous_kyiv_day_window() -> tuple[str, str]:
+    """Return (start_iso, end_iso) UTC ISO timestamps bracketing yesterday's Kyiv calendar day.
+
+    The digest runs in the morning, so it covers the day that just ended.
+    """
     now_kyiv = datetime.now(KYIV_TZ)
-    start_kyiv = now_kyiv.replace(hour=0, minute=0, second=0, microsecond=0)
-    end_kyiv = start_kyiv + timedelta(days=1)
+    end_kyiv = now_kyiv.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_kyiv = end_kyiv - timedelta(days=1)
     return (
         start_kyiv.astimezone(timezone.utc).isoformat(),
         end_kyiv.astimezone(timezone.utc).isoformat(),
@@ -38,7 +41,7 @@ def today_kyiv_window() -> tuple[str, str]:
 
 def fetch_todays_vacancies() -> list[dict]:
     """Return all DOU vacancies whose created_at falls within today's Kyiv calendar day."""
-    start_utc, end_utc = today_kyiv_window()
+    start_utc, end_utc = previous_kyiv_day_window()
 
     vacancies: list[dict] = []
     query_kwargs: dict = {
@@ -124,7 +127,7 @@ def lambda_handler(event: dict, context: object) -> dict:
         print("No DOU vacancies scraped today — skipping digest.")
         return {"statusCode": 200, "body": json.dumps("No vacancies today")}
 
-    date_label = datetime.now(KYIV_TZ).strftime("%d.%m.%Y")
+    date_label = (datetime.now(KYIV_TZ) - timedelta(days=1)).strftime("%d.%m.%Y")
     messages = build_messages(vacancies, date_label)
 
     for msg in messages:
